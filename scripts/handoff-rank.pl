@@ -3,6 +3,7 @@
 #
 #   perl handoff-rank.pl --query TEXT [--aliases FILE] [--limit N] [--per-group M]
 #                        [--flat] [--exclude PATH]... -- FILE...
+#   perl handoff-rank.pl --dump -- FILE...   (every chunk's id and content hash, no scoring)
 #
 # Grams: lowercased script runs (Hangul, Han, kana, ASCII words, other letters).
 # ASCII words of 2+ chars are one gram; other runs give character bigrams.
@@ -19,7 +20,7 @@ use Unicode::Normalize qw(NFC);
 use JSON::PP ();
 use Digest::SHA qw(sha1_hex);
 
-my %OPT = (query => '', aliases => '', limit => 5, per_group => 3, flat => 0, exclude => {});
+my %OPT = (query => '', aliases => '', limit => 5, per_group => 3, flat => 0, dump => 0, exclude => {});
 
 sub dec_text { my $s = decode('UTF-8', $_[0] // '', FB_DEFAULT); $s =~ s/^\x{FEFF}//; return NFC($s) }
 sub dec_path { my $p = decode('UTF-8', $_[0] // '', FB_DEFAULT); $p =~ s{^\./}{}; return $p }
@@ -36,6 +37,7 @@ sub parse_args {
         elsif ($x eq '--limit')     { $OPT{limit} = int(shift(@a) // 5) }
         elsif ($x eq '--per-group') { $OPT{per_group} = int(shift(@a) // 3) }
         elsif ($x eq '--flat')      { $OPT{flat} = 1 }
+        elsif ($x eq '--dump')      { $OPT{dump} = 1 }
         elsif ($x eq '--exclude')   { $OPT{exclude}{ dec_path(shift @a) } = 1 }
         else                        { die_usage("unknown argument: $x") }
     }
@@ -239,6 +241,11 @@ sub group_output {
 sub main {
     my @files = parse_args(@ARGV);
     my @chunks = map { file_chunks($_) } @files;
+    if ($OPT{dump}) {
+        my @d = map { { id => "$_->{path}:$_->{line}", hash => sha1_hex(encode('UTF-8', norm_text($_->{text}))) } } @chunks;
+        print JSON::PP->new->utf8->canonical(1)->encode({ chunks => \@d }), "\n";
+        return 0;
+    }
     my %df;
     for my $c (@chunks) { $df{$_}++ for keys %{ $c->{grams} } }
     my $n = @chunks;

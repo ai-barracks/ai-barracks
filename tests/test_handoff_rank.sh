@@ -161,6 +161,12 @@ out="$(rank --query "끊김" -- "$TMP/nest.md")"
 echo "$out" | jq -e '.groups[0].items[0].line == 1 and (.groups[0].items[0].text | test("이어지는"))' >/dev/null || fail "continuation: $out"
 pass "t_continuation_parent"
 
+out="$(rank --dump -- wiki/topics/remote.md)"
+echo "$out" | jq -e '(.chunks|length)==3 and .chunks[0].id=="wiki/topics/remote.md:4" and (.chunks[0].hash|length)==40' >/dev/null || fail "dump: $out"
+h1="$(rank --query "OAuth" -- wiki/topics/remote.md | jq -r '.groups[0].items[0].hash')"
+[ "$h1" = "$(echo "$out" | jq -r '.chunks[0].hash')" ] || fail "dump hash differs from ranked item hash"
+pass "t_dump"
+
 # --- Aliases template: aib init creates it, aib sync scaffolds it once and keeps edits ---
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 export AIB_REGISTRY="$TMP/reg.json" AIB_CLAUDE_SETTINGS="$TMP/cs.json" AIB_GEMINI_SETTINGS="$TMP/gs.json" AIB_CODEX_HOOKS=0 AIB_NO_UPDATE_CHECK=1

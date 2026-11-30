@@ -52,6 +52,12 @@ if [ -f "$_AIB_DIET_SH" ]; then
 else
     cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
 fi
+_AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
+if [ -f "$_AIB_HANDOFF_SH" ]; then
+    source "$_AIB_HANDOFF_SH"
+else
+    cmd_handoff() { echo "aib handoff unavailable: ${_AIB_HANDOFF_SH} missing (reinstall aib)" >&2; return 1; }
+fi
 
 # --- Colors (stderr only for hooks — stdout is for LLM context) ---
 RED='\033[0;31m'
@@ -864,6 +870,7 @@ ensure_live_gitignore() {
     local gi=".gitignore"
     [ -f "$gi" ] || touch "$gi"
     grep -qx 'sessions/.live/' "$gi" 2>/dev/null || printf 'sessions/.live/\n' >> "$gi"
+    grep -qx 'sessions/.handoff/' "$gi" 2>/dev/null || printf 'sessions/.handoff/\n' >> "$gi"
     # Wrapper raw captures are full terminal transcripts (may hold secrets): never commit.
     grep -qx 'sessions/\*.raw' "$gi" 2>/dev/null || printf 'sessions/*.raw\n' >> "$gi"
 }
@@ -924,6 +931,7 @@ cmd_init() {
     fi
     # liveness sidecar dir (ephemeral, never committed)
     grep -qx 'sessions/.live/' "$gitignore" 2>/dev/null || { printf 'sessions/.live/\n' >> "$gitignore"; log_ok "Updated .gitignore (sessions/.live/)"; }
+    grep -qx 'sessions/.handoff/' "$gitignore" 2>/dev/null || { printf 'sessions/.handoff/\n' >> "$gitignore"; log_ok "Updated .gitignore (sessions/.handoff/)"; }
 
     # 5. agent.yaml (GitAgent 호환)
     local ws_name
@@ -2742,6 +2750,7 @@ case "${1:-}" in
             *)      log_err "Usage: aib skills <list|doctor|check> [path]"; exit 1 ;;
         esac
         ;;
+    handoff) shift; cmd_handoff "$@" ;;
     context)
         shift
         case "${1:-}" in
@@ -2777,6 +2786,7 @@ case "${1:-}" in
         echo "  skills list [path]             List skills with name + description"
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
+        echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
