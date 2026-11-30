@@ -45,6 +45,14 @@ else
     cmd_archive() { echo "transcript archive unavailable: ${_AIB_ARCHIVE_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 
+# Context diet + handoff (aib 1.7.0): optional at load time like the archive.
+_AIB_DIET_SH="$(dirname "$TEMPLATE_DIR")/scripts/context-diet.sh"
+if [ -f "$_AIB_DIET_SH" ]; then
+    source "$_AIB_DIET_SH"
+else
+    cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+fi
+
 # --- Colors (stderr only for hooks — stdout is for LLM context) ---
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -2733,6 +2741,13 @@ case "${1:-}" in
             *)      log_err "Usage: aib skills <list|doctor|check> [path]"; exit 1 ;;
         esac
         ;;
+    context)
+        shift
+        case "${1:-}" in
+            budget) shift; cmd_context_budget "$@" ;;
+            *)      log_err "Usage: aib context budget [--json]"; exit 1 ;;
+        esac
+        ;;
     version) echo "aib v${AIB_VERSION}" ;;
     -h|--help|help|"")
         echo "aib — AI Barracks CLI v${AIB_VERSION}"
@@ -2761,6 +2776,7 @@ case "${1:-}" in
         echo "  skills list [path]             List skills with name + description"
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
+        echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"

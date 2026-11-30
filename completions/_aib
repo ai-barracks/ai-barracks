@@ -41,6 +41,9 @@ _aib_commands() {
         'sync:Sync templates + protocol to barrack'
         'council:Run multi-LLM debate council'
         'barracks:Manage registered barracks'
+        'handoff:Pick related evidence for continuing a session'
+        'rules:Check a new rule against existing RULES'
+        'context:Show always-loaded context size'
         'version:Show version'
         'help:Show usage'
     )
