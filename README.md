@@ -26,13 +26,14 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 >
 > 📚 **지식은 에이전트를 넘나들되, 배럭 단위로 독립된다.**
 
-### 세 가지 선행 아이디어 위에 세웠습니다
+### 네 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
 | **🔨 Harness Engineering** | Anthropic, OpenAI | 규칙을 말하지 말고, Hook과 불변식으로 기계적으로 강제하라 |
 | **📖 LLM-Wiki** | [Karpathy](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) | 세션에서 발견한 지식을 토픽별로 추출하여 장기 기억으로 축적 |
 | **🧬 GitAgent** | [open-gitagent](https://github.com/open-gitagent/gitagent) | 에이전트의 정체성(`SOUL.md`)과 행동 규칙(`RULES.md`)을 표준화된 파일로 관리 |
+| **🧩 HyperHarness** | [Tan et al., 2026](https://arxiv.org/abs/2611.29062) | 기억을 고르고 넘기는 바깥 층이 결과와 토큰을 좌우한다는 관점 — 생성 코드 대신 리뷰 가능한 데이터와 사람의 선택으로 바꿔 적용 ([설계 노트](#설계-노트-hyperharness를-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -60,7 +61,8 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 
 | 기능 | 설명 |
 |------|------|
-| 🔄 **Cross-CLI Handoff** | Claude/Gemini/Codex가 같은 배럭을 공유. Rate limit 걸리면 다른 CLI로 세션 이어받기 |
+| 🔄 **Cross-CLI Handoff** | Claude/Codex가 같은 배럭을 공유. 이어받을 때 이전 세션 요약과 **같은 배럭의 관련 근거**(다른 시점의 결정·실패·반례)를 골라 넘김 (`aib handoff`, v1.7) |
+| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7) |
 | 🎣 **Hook 기반 자동화** | LLM이 프로토콜을 잊어도 시스템은 정상 동작. 세션 등록/정리/요약 전부 자동 |
 | 🧪 **불변식 강제** | 세션 종료 시 위반 자동 감지 → 다음 세션에 remediation 주입 |
 | 📖 **Karpathy LLM-Wiki** | Index만 로딩, 필요한 토픽만 선택 로드 — 토큰 경제성 |
@@ -159,10 +161,12 @@ your-barrack/
 ├── sessions/
 │   ├── .active
 │   ├── .seals/      ← 종료 세션 봉인 (sha256)      [SYSTEM]
+│   ├── .handoff/    ← 인계 파일·선택 기록 (aib handoff)  [SYSTEM, gitignored]
 │   └── claude-20260418-1430.md                   [RECORD, 영구 보존]
 ├── wiki/
-│   ├── Index.md     ← 토픽 카탈로그 (~750 토큰)
+│   ├── Index.md     ← 토픽 카탈로그 (크기는 `aib context budget`으로 확인)
 │   ├── Log.md       ← 시간순 변경 로그
+│   ├── Aliases.md   ← 동의어 표 (aib handoff·rules check 검색용) [USER-OWNED]
 │   └── topics/      ← 토픽별 상세 지식
 ├── skills/
 │   └── council/
@@ -333,18 +337,52 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
 
 ## 🔄 Cross-CLI Session Handoff
 
-Claude에서 rate limit 걸리면?
+최신 기록 하나만 넘기면 다음 에이전트는 지난번 처방을 그대로 반복하기 쉽습니다.
+`aib handoff`는 이전 세션을 요약하고, 같은 배럭에서 **이번 작업과 관련된 다른 시점의 사례**를 골라 붙입니다.
 
 ```bash
-# Claude 세션 중단
-# Gemini로 이어받기:
-gemini
-> 명령: aib hook continue claude-20260418-1430
-# 이전 세션의 Log/Decisions/Blockers가 Gemini 컨텍스트에 주입됨
+aib handoff claude-20261130-053224-7ead99d0 --query "리모트 세션이 또 끊겼다"
+# 출력 예(줄임):
+# Handoff preview 20261130-110320-69843-594edf62 ...
+#   wiki/topics/remote-barrack-workflow.md
+#     [x] ...:68  [2026-11-30] 프로세스는 살아 있고 인증 만료 → 재로그인
+#     [x] ...:64  [2026-11-13] 프로세스 종료 → 별도 tmux에서 resume
+#   RULES.md
+#     [x] RULES.md:90  [2026-11-13] 장시간 Remote Control은 임시 PTY에만 의존하지 않는다
+
+aib handoff <id> --write --preview <preview_id> [--pick ID]... [--no-pick] [--add PATH]...
+# → sessions/.handoff/<id>-<time>.md + 다음 에이전트에게 줄 프롬프트
+aib start codex "<출력된 프롬프트>"
 ```
 
-**같은 배럭을 공유하므로 프로젝트 지식(wiki/, RULES.md, SOUL.md)은 그대로 유지**되고, 세션 컨텍스트만 새 CLI로 이동합니다.
+- **찾는 곳**: `wiki/topics/`의 bullet, `RULES.md`의 bullet, 다른 세션 파일의 Decisions·Retries·Blockers. LLM·네트워크 없이 문자 bigram + BM25 IDF로 고릅니다(perl, 이 배럭 1,300여 항목에서 0.3초대).
+- **`wiki/Aliases.md`**: 같은 개념을 한 줄에 쉼표로 묶습니다(`- 리모트, 원격, remote control, rc`). 이 표가 없으면 "리모트"와 기록 속 "Remote Control"이 이어지지 않습니다. 팀이 공유하는 배럭이면 이 파일도 PR로 검토합니다.
+- **preview → write**: preview는 스냅숏으로 남고, write 때 원본 세션이나 고른 항목이 바뀌었으면 `stale_preview`(exit 2)로 멈춥니다.
+- 어떤 근거를 넣고 뺐는지는 `sessions/.handoff/log.jsonl`에 남습니다. 개인 사용 기록이라 git에는 올라가지 않습니다(`sessions/.handoff/`는 스스로 ignore). `aib handoff --prune`은 7일 지난 preview와 30일 지난 인계 파일을 지웁니다.
+
+프로젝트 지식(wiki/, RULES.md, SOUL.md)은 같은 배럭에 그대로 있고, 세션 맥락은 **필요한 만큼만** 새 CLI로 옮겨 갑니다.
 이것이 Origin Story 첫 번째 욕심 — *"하나의 LLM에 묶이지 않기"* — 의 구현체입니다.
+
+### 설계 노트: HyperHarness를 읽고 우리 식으로 바꾼 것
+
+[HyperHarness](https://arxiv.org/abs/2611.29062)(Tan et al., 2026)는 모델을 그대로 두고 사용자 이력에서 **기억을 고르고 넘기는 바깥 층(harness)**을 만들어 주면 결과는 좋아지고 답변 토큰은 크게 준다고 보고합니다. aib가 처음부터 붙잡고 있던 질문 — "쌓인 지식을 어떻게 다음 세션에 넘길까" — 과 같은 문제라 자세히 검토했습니다.
+
+그대로 들이지 않은 이유는 셋입니다.
+
+- **배럭은 팀이 git으로 공유합니다.** 논문은 사용자마다 실행 코드를 생성합니다. 공유 repo에서 생성 코드를 돌리면 한 사람의 이력이 팀 전체의 동작을 바꾸고, 리뷰하기도 어렵습니다.
+- **학습시킬 평가 세트가 없습니다.** 논문의 생성기는 과제 점수로 다듬어집니다.
+- **강한 모델일수록 격차가 작았습니다.** 배럭은 Opus·GPT급을 씁니다. 기대할 것은 정답률보다 **토큰과 지식 비대화**였습니다.
+
+그래서 핵심 두 가지("다 넣지 말고 고른 것만 넘긴다", "무엇이 쓰였는지가 다음 개선의 신호다")만 남기고 형태를 바꿨습니다.
+
+| HyperHarness | aib |
+|---|---|
+| 사용자별 harness **코드 생성** | 사람이 읽고 리뷰하는 **데이터** — 동의어 표 `wiki/Aliases.md`, 인계 파일 |
+| 과제 점수로 생성기 최적화 | 사람이 근거를 **넣고 뺀 기록**(`sessions/.handoff/log.jsonl`)을 다음 정리의 신호로 |
+| 사용자 한 명의 이력에 적응 | 같은 배럭에서 **다른 시점의 사례를 나란히** — 지난 처방의 반복을 막는 데 집중 |
+| 답변 모델·생성 LLM 필요 | LLM·네트워크 없이 단어 겹침 검색, Claude·Codex 어디서나 같은 결과 |
+
+이 표는 "더 낫다"는 주장이 아니라 **조건이 다르다**는 정리입니다. 논문의 수치를 이 기능의 효과로 쓰지 않으며, 효과는 실제 인계 기록으로 따로 확인합니다.
 
 ---
 
@@ -433,6 +471,9 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib barracks [list\|remove\|route\|refresh]` | 글로벌 배럭 관리 |
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
+| `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
+| `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용) |
+| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
@@ -497,7 +538,7 @@ aib sync /path/to/barrack            # 실제 적용
 | **Protocol injection** | `CLAUDE.md`, `GEMINI.md`, `AGENTS.md` | 마커 안쪽만 교체, 사용자 내용 보존 |
 | **Section guard** | `SOUL.md`, `RULES.md` | 누락된 H2 섹션만 빈 스텁 추가. 기존 내용 불변 |
 | **YAML field merge** | `agent.yaml` | 누락 필드만 기본값으로 추가 |
-| **Scaffold** | `wiki/Index.md`, `GROWTH.md` | 파일 없으면 생성, 있으면 skip |
+| **Scaffold** | `wiki/Index.md`, `wiki/Aliases.md`, `GROWTH.md` | 파일 없으면 생성, 있으면 skip |
 | **System** | `docs/*.md` | 매 sync 시 템플릿에서 덮어쓰기 |
 
 `aib_version` 필드가 `agent.yaml`에 자동 스탬프되어 각 배럭의 마지막 sync 버전을 추적합니다.
@@ -541,6 +582,8 @@ CommandCenter 1.x(xterm.js) 내장 터미널에서 보고된 문제입니다. Co
 - 상세 절차는 `docs/session-protocol.md` 등 별도 파일에 두고, **LLM이 필요할 때만 읽음**
 
 Wiki도 마찬가지. Index만 항상 로드하고 토픽은 on-demand. **세션 시작 토큰 풋프린트를 최소화하는 것**이 설계 원칙입니다.
+
+다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다.
 
 ### 3. 특정 CLI에 묶이지 않는다
 

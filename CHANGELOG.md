@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.7.0] - unreleased
+
+### Added
+- **`aib handoff`** — continue a session with a summary of it plus related evidence from the same barrack, instead of the latest record alone (which tends to repeat the last fix). It ranks `wiki/topics/` bullets, `RULES.md` bullets and other sessions' Decisions/Retries/Blockers against the task (default query: Task + Blockers) with character bigrams and BM25 IDF (`scripts/handoff-rank.pl`, perl; no LLM, no network), groups by file and keeps different dates of the same topic side by side. `aib handoff <id>` previews (a snapshot under `sessions/.handoff/previews/`), `--write [--preview ID] [--pick ID]... [--no-pick] [--add PATH]...` writes `sessions/.handoff/<id>-<time>.md` and prints the prompt for the next agent; a session or picked item changed since the preview is `stale_preview` (exit 2), a search failure is exit 3 (never an empty result). Picks are logged to `sessions/.handoff/log.jsonl`. `sessions/.handoff/` ignores itself and is added to the barrack `.gitignore`. `--prune` drops previews older than 7 days and handoff files older than 30 days. `--json` prints one line (schema 1) for CommandCenter.
+- **`wiki/Aliases.md`** (scaffolded by `aib init`/`aib sync`, never overwritten): one concept per line (`- 리모트, 원격, remote control, rc`). Without it a Korean query does not reach the English words the records use; multi-word terms match only as contiguous words.
+- **`aib rules check "<new rule>"|-`** — existing RULES bullets that look alike (similarity normalized to the best possible score, shown from 0.1 and half the top match) and a warning past 600 bytes. Advisory, exit 0. The session and growth protocols now say to run it before adding a rule and to merge when the condition and meaning are the same.
+- **`aib context budget [--json]`** — bytes of the files every session reads before any work (CLAUDE.md/AGENTS.md per client, RULES.md, GROWTH.md, wiki/Index.md), the longest RULES bullets and Index rows, and how many bullets pass 600 bytes. In the management barrack on 2026-11-30: 61,387 bytes per client, 24 RULES bullets over 600 bytes.
+
+### Docs
+- README: Cross-CLI Session Handoff rewritten around `aib handoff` (Claude/Codex), a design note on what was taken from HyperHarness (arXiv 2611.29062) and what was changed for barracks shared through git, Context Diet in the feature table, the three commands in the reference, `wiki/Aliases.md` and `sessions/.handoff/` in the directory tree (the Index "~750 tokens" claim replaced by `aib context budget`).
+
 ## [1.6.3] - 2026-11-25
 
 ### Added
