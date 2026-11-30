@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.6.3"
+AIB_VERSION="1.7.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -43,6 +43,21 @@ else
     _arch_read_payload() { :; }
     _arch_hook() { :; }
     cmd_archive() { echo "transcript archive unavailable: ${_AIB_ARCHIVE_SH} missing (reinstall aib)" >&2; return 1; }
+fi
+
+# Context diet + handoff (aib 1.7.0): optional at load time like the archive.
+_AIB_DIET_SH="$(dirname "$TEMPLATE_DIR")/scripts/context-diet.sh"
+if [ -f "$_AIB_DIET_SH" ]; then
+    source "$_AIB_DIET_SH"
+else
+    cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_check() { echo "rules check unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+fi
+_AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
+if [ -f "$_AIB_HANDOFF_SH" ]; then
+    source "$_AIB_HANDOFF_SH"
+else
+    cmd_handoff() { echo "aib handoff unavailable: ${_AIB_HANDOFF_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 
 # --- Colors (stderr only for hooks — stdout is for LLM context) ---
@@ -856,6 +871,7 @@ ensure_live_gitignore() {
     local gi=".gitignore"
     [ -f "$gi" ] || touch "$gi"
     grep -qx 'sessions/.live/' "$gi" 2>/dev/null || printf 'sessions/.live/\n' >> "$gi"
+    grep -qx 'sessions/.handoff/' "$gi" 2>/dev/null || printf 'sessions/.handoff/\n' >> "$gi"
     # Wrapper raw captures are full terminal transcripts (may hold secrets): never commit.
     grep -qx 'sessions/\*.raw' "$gi" 2>/dev/null || printf 'sessions/*.raw\n' >> "$gi"
 }
@@ -891,6 +907,7 @@ cmd_init() {
         mkdir -p "$target/wiki/topics"
         cp "$TEMPLATE_DIR/wiki/Index.md" "$target/wiki/Index.md"
         cp "$TEMPLATE_DIR/wiki/Log.md" "$target/wiki/Log.md"
+        [ -f "$TEMPLATE_DIR/wiki/Aliases.md" ] && cp "$TEMPLATE_DIR/wiki/Aliases.md" "$target/wiki/Aliases.md"
         log_ok "wiki/ directory created"
     else
         log_warn "wiki/ already exists, skipping"
@@ -915,6 +932,7 @@ cmd_init() {
     fi
     # liveness sidecar dir (ephemeral, never committed)
     grep -qx 'sessions/.live/' "$gitignore" 2>/dev/null || { printf 'sessions/.live/\n' >> "$gitignore"; log_ok "Updated .gitignore (sessions/.live/)"; }
+    grep -qx 'sessions/.handoff/' "$gitignore" 2>/dev/null || { printf 'sessions/.handoff/\n' >> "$gitignore"; log_ok "Updated .gitignore (sessions/.handoff/)"; }
 
     # 5. agent.yaml (GitAgent 호환)
     local ws_name
@@ -2733,6 +2751,21 @@ case "${1:-}" in
             *)      log_err "Usage: aib skills <list|doctor|check> [path]"; exit 1 ;;
         esac
         ;;
+    handoff) shift; cmd_handoff "$@" ;;
+    rules)
+        shift
+        case "${1:-}" in
+            check) shift; cmd_rules_check "$@" ;;
+            *)     log_err "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]"; exit 1 ;;
+        esac
+        ;;
+    context)
+        shift
+        case "${1:-}" in
+            budget) shift; cmd_context_budget "$@" ;;
+            *)      log_err "Usage: aib context budget [--json]"; exit 1 ;;
+        esac
+        ;;
     version) echo "aib v${AIB_VERSION}" ;;
     -h|--help|help|"")
         echo "aib — AI Barracks CLI v${AIB_VERSION}"
@@ -2761,6 +2794,9 @@ case "${1:-}" in
         echo "  skills list [path]             List skills with name + description"
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
+        echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
+        echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
+        echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"

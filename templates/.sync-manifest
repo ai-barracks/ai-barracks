@@ -15,6 +15,7 @@ RULES.md:sections
 GROWTH.md:scaffold
 wiki/Index.md:scaffold
 wiki/Log.md:scaffold
+wiki/Aliases.md:scaffold
 session-memory-protocol.md:inject
 session-context.md:runtime
 SESSIONS.md:runtime

@@ -45,6 +45,7 @@ SESSIONS.md가 "지금 누가 무엇을 하고 있나"라면, sessions/*.md는 "
 1. 오류 발생 시 `## Retries`에 기록:
    `- [HH:MM] <실패 내용> → 원인: <분석> → 수정: <시도> → 결과: <성공/실패>`
 2. 같은 오류 2회 반복 시 `RULES.md` Learned에 패턴 등록: "X 시 Y 확인 필수"
+   - RULES 추가·확장 전 `aib rules check "<새 규칙>"`(aib 1.7.0+, 없으면 RULES.md 직접 검색)로 비교할 항목을 찾는다. 적용 조건과 의미가 같을 때만 합친다. 합친 결과가 600B를 넘으면 상세는 wiki 토픽으로 옮기고 포인터만 남긴다.
 3. 해소되지 않은 블로커 → `## Blockers`에 기록 → 다음 세션에 자동 carry-over
 
 ### 세션 종료 — Growth Audit
