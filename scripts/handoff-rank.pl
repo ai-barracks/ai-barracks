@@ -4,6 +4,7 @@
 #   perl handoff-rank.pl --query TEXT [--aliases FILE] [--limit N] [--per-group M]
 #                        [--flat] [--exclude PATH]... -- FILE...
 #   perl handoff-rank.pl --dump -- FILE...   (every chunk's id and content hash, no scoring)
+#   perl handoff-rank.pl --summary SESSION.md (Task, last 5 Log, Decisions, Blockers, Retries)
 #
 # Grams: lowercased script runs (Hangul, Han, kana, ASCII words, other letters).
 # ASCII words of 2+ chars are one gram; other runs give character bigrams.
@@ -38,6 +39,7 @@ sub parse_args {
         elsif ($x eq '--per-group') { $OPT{per_group} = int(shift(@a) // 3) }
         elsif ($x eq '--flat')      { $OPT{flat} = 1 }
         elsif ($x eq '--dump')      { $OPT{dump} = 1 }
+        elsif ($x eq '--summary')   { $OPT{summary} = shift(@a) // '' }
         elsif ($x eq '--exclude')   { $OPT{exclude}{ dec_path(shift @a) } = 1 }
         else                        { die_usage("unknown argument: $x") }
     }
@@ -161,8 +163,9 @@ sub file_chunks {
         my $ptext = $b->{parent} ? $b->{parent}{text} : '';
         my $date = first_date($body) || first_date($ptext) || $b->{h2date} || $fdate;
         my @toks = tokens("$b->{h1} $b->{h2} $ptext $body");
-        push @chunks, { path => $path, line => $b->{line}, kind => $kind, text => $body, date => $date,
-                        topic => ($b->{h1} ne '' ? $b->{h1} : $path), toks => \@toks,
+        (my $parent = $ptext) =~ s/\s+/ /g;
+        push @chunks, { path => $path, line => $b->{line}, kind => $kind, text => $body, date => $date, parent => $parent,
+                        h2 => $b->{h2}, topic => ($b->{h1} ne '' ? $b->{h1} : $path), toks => \@toks,
                         grams => { map { $_ => 1 } grams_of_tokens(@toks) } };
     }
     return @chunks;
@@ -216,11 +219,14 @@ sub max_score {
 
 sub by_rank { return $b->{score} <=> $a->{score} || $b->{date} cmp $a->{date} || $a->{path} cmp $b->{path} || $a->{line} <=> $b->{line} }
 
+# Integrity hash for stale detection: the exact text (case kept) plus the context
+# that gives it meaning (H2 heading, parent bullet). Search uses norm_text instead.
+sub chunk_hash { my ($c) = @_; return sha1_hex(encode('UTF-8', join("\n", $c->{h2}, $c->{parent}, $c->{text}))) }
+
 sub item_json {
     my ($c) = @_;
-    my $text = length($c->{text}) > 600 ? substr($c->{text}, 0, 600) . '…' : $c->{text};
     return { id => "$c->{path}:$c->{line}", path => $c->{path}, line => $c->{line} + 0, date => $c->{date}, kind => $c->{kind},
-             text => $text, score => $c->{score} + 0, matched => $c->{matched}, hash => sha1_hex(encode('UTF-8', norm_text($c->{text}))) };
+             text => $c->{text}, parent => $c->{parent}, score => $c->{score} + 0, matched => $c->{matched}, hash => chunk_hash($c) };
 }
 
 sub dedupe { my %seen; return grep { !$seen{ norm_text($_->{text}) }++ } @_ }
@@ -252,11 +258,37 @@ sub group_output {
                      items => [ map { item_json($_) } select_items($OPT{per_group}, @{ $_->{items} }) ] } } @groups ];
 }
 
+# Session summary with the same Markdown rules as the search (fences, multi-line
+# comments, continuation lines); nested bullets join their top-level bullet.
+sub session_summary {
+    my ($raw) = @_;
+    my $text = read_file_text($raw);
+    die_usage("cannot read $raw") unless defined $text;
+    my (%sec, %kids, @tops, $task);
+    for my $b (parse_bullets([split /\r?\n/, $text, -1], 'other')) {
+        my $body = $b->{text}; $body =~ s/\s+/ /g; $body =~ s/^ | $//g;
+        if (!defined $task && $body =~ /^\*\*Task\*\*:\s*(.*)$/) { $task = $1; next }
+        if ($b->{parent}) { push @{ $kids{ $b->{parent} } }, $body; next }
+        push @tops, [$b, $body];
+    }
+    for my $t (@tops) {
+        my ($b, $body) = @$t;
+        my ($name) = $b->{h2} =~ /^(Log|Decisions|Blockers|Retries)\b/ or next;
+        my $k = $kids{$b} ? ' — ' . join(' / ', @{ $kids{$b} }) : '';
+        push @{ $sec{$name} }, $body . $k;
+    }
+    my @log = @{ $sec{Log} // [] };
+    splice(@log, 0, @log - 5) if @log > 5;
+    return { task => $task // '', log => \@log, decisions => $sec{Decisions} // [], blockers => $sec{Blockers} // [],
+             retries => $sec{Retries} // [] };
+}
+
 sub main {
     my @files = parse_args(@ARGV);
+    if (defined $OPT{summary}) { print JSON::PP->new->utf8->canonical(1)->encode(session_summary($OPT{summary})), "\n"; return 0 }
     my @chunks = map { file_chunks($_) } @files;
     if ($OPT{dump}) {
-        my @d = map { { id => "$_->{path}:$_->{line}", hash => sha1_hex(encode('UTF-8', norm_text($_->{text}))) } } @chunks;
+        my @d = map { { id => "$_->{path}:$_->{line}", hash => chunk_hash($_) } } @chunks;
         print JSON::PP->new->utf8->canonical(1)->encode({ chunks => \@d }), "\n";
         return 0;
     }

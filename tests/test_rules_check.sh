@@ -44,6 +44,13 @@ a="$(rc "Remote Control tmux" --json 2>/dev/null)"; b="$(printf 'Remote Control 
 [ "$a" = "$b" ] || fail "stdin differs: $a / $b"
 pass "t_stdin"
 
+{ echo "# Rules"; for i in $(seq 1 25); do echo "- [2026-11-0$((i % 9 + 1))] Remote Control 규칙 변형 $i tmux PTY"; done; } > "$TMP/many.md"
+cp RULES.md "$TMP/rules.bak"; cp "$TMP/many.md" RULES.md
+n="$(rc "Remote Control tmux PTY" --limit 25 --json 2>/dev/null | jq '.similar|length')"
+[ "$n" = 25 ] || fail "--limit 25 returned $n"
+cp "$TMP/rules.bak" RULES.md
+pass "t_limit_passthrough"
+
 rm RULES.md
 out="$(rc "아무 규칙" --json 2>/dev/null)"; r=$?
 [ "$r" = 0 ] && echo "$out" | jq -e '.similar == []' >/dev/null || fail "no RULES.md: rc=$r $out"

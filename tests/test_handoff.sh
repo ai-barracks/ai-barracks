@@ -60,6 +60,9 @@ q="$(h "$SID" --json --query "리모트 세션이 또 끊겼다" 2>/dev/null)"
 echo "$q" | jq -e '.groups[0].path=="wiki/topics/remote.md"' >/dev/null || fail "query top group"
 echo "$q" | jq -e '[.default_picks[] | select(startswith("wiki/topics/remote.md:"))] | length >= 2' >/dev/null \
     || fail "default picks should keep two dates of the top group: $(echo "$q" | jq -c .default_picks)"
+echo "$q" | jq -e '.default_picks as $d | [.groups[].items[] | select(.id as $i | $d | index($i)) | select(.path=="wiki/topics/remote.md") | .date] | unique | length >= 2' >/dev/null \
+    || fail "default picks of the top group must span two dates"
+echo "$q" | jq -e '.default_picks as $d | ([.groups[].items[] | select(.id as $i | $d | index($i)) | .render_bytes] | add) <= 2048' >/dev/null || fail "budget"
 pass "t_default_keeps_two_dates"
 
 PID="$(echo "$q" | jq -r .preview_id)"
@@ -142,6 +145,88 @@ pass "t_prune"
 
 h --help | grep -q "aib handoff" || fail "help"
 pass "t_help"
+
+# --- Codex review regressions (2026-11-30) ---
+fresh_preview() { h "$SID" --json --query "${1:-리모트 세션이 또 끊겼다}" 2>/dev/null; }
+cp "sessions/$SID.md" "$TMP/src.bak"
+
+# Blockers: multi-line comments and fences are not bullets; continuation and nested bullets stay.
+cat >> "sessions/$SID.md" <<'EOF2'
+<!--
+- hidden blocker
+-->
+```
+- code sample
+```
+EOF2
+python3 - "sessions/$SID.md" <<'PY'
+import sys; p=sys.argv[1]; s=open(p).read()
+s=s.replace("- RC URL 미발급\n","- RC URL 미발급\n  인증 대기 중\n  - 하위 메모\n",1); open(p,"w").write(s)
+PY
+b="$(fresh_preview | jq -c .summary.blockers)"
+echo "$b" | grep -q "hidden\|code sample" && fail "comment/fence in blockers: $b"
+echo "$b" | grep -q "인증 대기 중" && echo "$b" | grep -q "하위 메모" || fail "continuation/nested missing: $b"
+pass "t_summary_markdown"
+cp "$TMP/src.bak" "sessions/$SID.md"
+
+# Parent context and long text reach the handoff file.
+printf -- '- 테스트 환경에서만\n  - 원격 끊김 시 tmux 재시작 %s 운영 환경에서는 실행 금지\n' "$(printf '긴설명%.0s' $(seq 1 120))" > wiki/topics/nested.md
+pv="$(fresh_preview "원격 끊김 tmux 재시작")"; npid="$(echo "$pv" | jq -r .preview_id)"
+nid="$(echo "$pv" | jq -r '[.groups[].items[] | select(.path=="wiki/topics/nested.md")][0].id')"
+F="$(h "$SID" --write --preview "$npid" --pick "$nid" --json 2>/dev/null | jq -r .file)"
+grep -q "(상위: 테스트 환경에서만)" "$F" || fail "parent context missing: $(cat "$F")"
+grep -q "운영 환경에서는 실행 금지" "$F" || fail "long bullet truncated"
+pass "t_parent_and_long_text"
+
+# Stale: a case-only change and a parent-only change are both changes.
+pv="$(fresh_preview "원격 끊김 tmux 재시작")"; npid="$(echo "$pv" | jq -r .preview_id)"
+sed -i '' 's/테스트 환경에서만/운영 환경에서만/' wiki/topics/nested.md
+h "$SID" --write --preview "$npid" --pick "$nid" >/dev/null 2>&1; [ $? = 2 ] || fail "parent change must be stale"
+pv="$(fresh_preview)"; npid="$(echo "$pv" | jq -r .preview_id)"
+oid="$(echo "$pv" | jq -r '[.groups[].items[] | select(.text|test("OAuth"))][0].id')"
+sed -i '' 's/OAuth session expired/oauth session expired/' wiki/topics/remote.md
+h "$SID" --write --preview "$npid" --pick "$oid" >/dev/null 2>&1; [ $? = 2 ] || fail "case change must be stale"
+cp "$TMP/remote.bak" wiki/topics/remote.md
+pass "t_stale_case_and_parent"
+
+# --write without --preview honours --query/--limit.
+w="$(h "$SID" --write --query '' --json 2>/dev/null)" || fail "fresh write with empty query"
+grep -q -- "- (없음)" "$(echo "$w" | jq -r .file)" || fail "--query '' must skip the search on write"
+tail -1 sessions/.handoff/log.jsonl | jq -e '.shown == [] and .query == ""' >/dev/null || fail "log of empty-query write"
+pass "t_write_fresh_options"
+
+# Intermediate symlink in --add.
+mkdir -p "$TMP/outside" && printf 'secret\n' > "$TMP/outside/secret.md" && ln -s "$TMP/outside" outside
+h "$SID" --write --add outside/secret.md >/dev/null 2>&1; [ $? = 1 ] || fail "--add through a symlinked dir must fail"
+rm outside
+pass "t_add_intermediate_symlink"
+
+# A stale lock whose owner is gone is taken over; a live owner blocks.
+mkdir -p sessions/.handoff/.lock && echo 999999 > sessions/.handoff/.lock/pid
+h "$SID" --write --json >/dev/null 2>&1 || fail "dead-owner lock not taken over"
+[ ! -d sessions/.handoff/.lock ] || fail "lock left behind"
+pass "t_lock_dead_owner"
+
+# TTL is enforced when loading a preview.
+pv="$(fresh_preview)"; npid="$(echo "$pv" | jq -r .preview_id)"
+touch -t 202601010000 "sessions/.handoff/previews/$npid.json"
+h "$SID" --write --preview "$npid" >/dev/null 2>"$TMP/err"; rc=$?
+[ "$rc" = 1 ] && grep -q "older than 7 days" "$TMP/err" || fail "expired preview must fail (rc=$rc)"
+pass "t_preview_ttl"
+
+# Never write through symlinks; a failed preview save is a failure, not JSON.
+mv sessions/.handoff "$TMP/handoff.real"; mkdir -p "$TMP/elsewhere"; ln -s "$TMP/elsewhere" sessions/.handoff
+out="$(h "$SID" --json 2>/dev/null)"; rc=$?
+[ "$rc" = 1 ] && [ -z "$out" ] && [ -z "$(ls -A "$TMP/elsewhere")" ] || fail "symlinked .handoff: rc=$rc out=${out:0:40}"
+rm sessions/.handoff; printf 'x' > sessions/.handoff
+out="$(h "$SID" --json 2>/dev/null)"; rc=$?
+[ "$rc" = 1 ] && [ -z "$out" ] || fail "unwritable .handoff must fail without JSON (rc=$rc)"
+rm sessions/.handoff; mv "$TMP/handoff.real" sessions/.handoff
+ln -s "$TMP/elsewhere/log" sessions/.handoff/log.jsonl.tmp-target 2>/dev/null; mv sessions/.handoff/log.jsonl "$TMP/log.bak"
+ln -s "$TMP/elsewhere/log" sessions/.handoff/log.jsonl
+h "$SID" --write >/dev/null 2>&1; [ $? = 1 ] && [ ! -e "$TMP/elsewhere/log" ] || fail "symlinked log.jsonl must be refused"
+rm -f sessions/.handoff/log.jsonl sessions/.handoff/log.jsonl.tmp-target; mv "$TMP/log.bak" sessions/.handoff/log.jsonl
+pass "t_no_symlink_writes"
 
 printf 'node_modules/\n' > .gitignore
 AIB_LIVE_PID=$$ "$AIB_BIN" hook start claude >/dev/null 2>&1

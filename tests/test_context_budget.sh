@@ -26,6 +26,7 @@ rules=$(wc -c < RULES.md | tr -d ' '); growth=$(wc -c < GROWTH.md | tr -d ' '); 
 want_claude=$((16 + rules + growth + idx)); want_codex=$((17 + rules + growth + idx))
 echo "$out" | jq -e --argjson c "$want_claude" --argjson x "$want_codex" '.clients.claude == $c and .clients.codex == $x' >/dev/null \
     || fail "client totals: $(echo "$out" | jq -c .clients) want $want_claude/$want_codex"
+echo "$out" | jq -e --argjson t "$((16 + 17 + rules + growth + idx))" '.total == $t and .hook == "unmeasured"' >/dev/null || fail "total/hook: $out"
 pass "t_budget_totals: per-client totals = auto file + protocol files"
 
 echo "$out" | jq -e '.files | map(select(.path=="CLAUDE.md"))[0].load == "auto:claude"' >/dev/null || fail "load type CLAUDE.md"

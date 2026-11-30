@@ -166,6 +166,13 @@ echo "$out" | jq -e '(.chunks|length)==3 and .chunks[0].id=="wiki/topics/remote.
 h1="$(rank --query "OAuth" -- wiki/topics/remote.md | jq -r '.groups[0].items[0].hash')"
 [ "$h1" = "$(echo "$out" | jq -r '.chunks[0].hash')" ] || fail "dump hash differs from ranked item hash"
 pass "t_dump"
+printf -- '- 상위 A\n  - 하위 원격\n' > "$TMP/h1.md"; printf -- '- 상위 B\n  - 하위 원격\n' > "$TMP/h2.md"; printf -- '- 상위 A\n  - 하위 원격\n' > "$TMP/h3.md"
+printf -- '- 상위 A\n  - 하위 Remote\n' > "$TMP/h4.md"; printf -- '- 상위 A\n  - 하위 remote\n' > "$TMP/h5.md"
+hh() { rank --dump -- "$1" | jq -r '.chunks[1].hash'; }
+[ "$(hh "$TMP/h1.md")" = "$(hh "$TMP/h3.md")" ] || fail "same text must hash the same"
+[ "$(hh "$TMP/h1.md")" != "$(hh "$TMP/h2.md")" ] || fail "parent change must change the hash"
+[ "$(hh "$TMP/h4.md")" != "$(hh "$TMP/h5.md")" ] || fail "case change must change the hash"
+pass "t_hash_context_and_case"
 
 # --- Aliases template: aib init creates it, aib sync scaffolds it once and keeps edits ---
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"

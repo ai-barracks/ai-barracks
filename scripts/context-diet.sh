@@ -51,9 +51,10 @@ _budget_json() {
         --argjson it "$(_budget_top_rows wiki/Index.md 3)" '
         def total(c): [$files[] | select(.load == "protocol" or .load == ("auto:" + c)) | .bytes] | add // 0;
         def hasauto(c): any($files[]; .load == ("auto:" + c));
-        {schema: 1, files: $files,
+        {schema: 1, files: $files, total: ([$files[].bytes] | add // 0),
          clients: {claude: (if hasauto("claude") then total("claude") else 0 end),
                    codex: (if hasauto("codex") then total("codex") else 0 end)},
+         hook: "unmeasured",
          rules_top: $rt, rules_over_600: $ro, index_top: $it}'
 }
 
@@ -61,7 +62,7 @@ _budget_text() {
     jq -r '
         "Always-loaded context (bytes, before any work):",
         (.files[] | "  \(.bytes|tostring|.+"        "|.[0:8]) \(.path)  [\(.load)]"),
-        "  claude total: \(.clients.claude)   codex total: \(.clients.codex)",
+        "  claude total: \(.clients.claude)   codex total: \(.clients.codex)   (+ SessionStart hook output, not measured)",
         "Longest RULES bullets (\(.rules_over_600) over 600 bytes):",
         (.rules_top[] | "  RULES.md:\(.line)  \(.bytes) bytes"),
         "Longest wiki/Index.md rows:",
@@ -95,7 +96,7 @@ _rules_check_json() {
     bytes=$(printf '%s' "$text" | wc -c | tr -d ' ')
     if [ -f RULES.md ]; then
         [ -f wiki/Aliases.md ] && aliases="wiki/Aliases.md"
-        ranked=$("$perl" "$script" --flat --limit 20 --query "$text" --aliases "$aliases" -- RULES.md) \
+        ranked=$("$perl" "$script" --flat --limit "$(( limit > 20 ? limit : 20 ))" --query "$text" --aliases "$aliases" -- RULES.md) \
             || { log_err "rules check: search failed (perl: ${perl})"; return 3; }
     else
         ranked='{"items":[],"max_score":0}'
