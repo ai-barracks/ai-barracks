@@ -83,3 +83,51 @@ cmd_context_budget() {
     out=$(_budget_json) || return 1
     if $json; then printf '%s\n' "$out"; else _budget_text "$out"; fi
 }
+
+# --- aib rules check -----------------------------------------------------------
+_RULES_CHECK_MIN=0.1    # similarity = score / best possible score; also >= half of the top match
+# (2026-11-30 measured: paraphrases of a rule 0.12-0.36, unrelated text <= 0.02)
+_RULES_CHECK_LIMIT_BYTES=600
+
+_rules_check_json() {
+    local text="$1" limit="$2" perl="${AIB_PERL:-perl}" script aliases="" ranked bytes
+    script="$(dirname "$TEMPLATE_DIR")/scripts/handoff-rank.pl"
+    bytes=$(printf '%s' "$text" | wc -c | tr -d ' ')
+    if [ -f RULES.md ]; then
+        [ -f wiki/Aliases.md ] && aliases="wiki/Aliases.md"
+        ranked=$("$perl" "$script" --flat --limit 20 --query "$text" --aliases "$aliases" -- RULES.md) \
+            || { log_err "rules check: search failed (perl: ${perl})"; return 3; }
+    else
+        ranked='{"items":[],"max_score":0}'
+    fi
+    jq -c --argjson b "$bytes" --argjson lim "$_RULES_CHECK_LIMIT_BYTES" --argjson min "$_RULES_CHECK_MIN" --argjson n "$limit" '
+        .max_score as $m
+        | {schema: 1, bytes: $b, over_limit: ($b > $lim),
+           similar: ([.items[] | select($m > 0) | . + {similarity: ((.score / $m * 100 | round) / 100)}]
+                     | (.[0].similarity // 0) as $top
+                     | [.[] | select(.similarity >= $min and .similarity >= $top / 2) | {id, line, score, similarity, text}] | .[0:$n])}' <<<"$ranked"
+}
+
+cmd_rules_check() {
+    local text="" have=0 json=false limit=3 out
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) echo "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]  Existing RULES bullets that look alike (advisory)"; return 0 ;;
+            --json)  json=true ;;
+            --limit) [[ "${2:-}" =~ ^[0-9]+$ ]] || { log_err "--limit needs a number"; return 1; }; limit="$2"; shift ;;
+            -)       text="$(cat)"; have=1 ;;
+            -*)      log_err "Unknown option: $1"; return 1 ;;
+            *)       text="$1"; have=1 ;;
+        esac
+        shift
+    done
+    [ "$have" = 1 ] || { log_err "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]"; return 1; }
+    _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
+    out=$(_rules_check_json "$text" "$limit") || return $?
+    if $json; then printf '%s\n' "$out"; return 0; fi
+    jq -r --argjson lim "$_RULES_CHECK_LIMIT_BYTES" '
+        (if .over_limit then "warn: \(.bytes) bytes > \($lim) — 줄이거나, 상세는 wiki 토픽으로 옮기고 포인터만 남기세요" else empty end),
+        (if (.similar|length) == 0 then "유사 항목 없음 — 새 항목으로 추가해도 됩니다"
+         else "비슷한 기존 항목 (적용 조건과 의미가 같으면 새 bullet 대신 합치세요):",
+              (.similar[] | "  RULES.md:\(.line)  similarity=\(.similarity)  \(.text[0:80])") end)' <<<"$out"
+}

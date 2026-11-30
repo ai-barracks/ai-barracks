@@ -14,6 +14,7 @@ GROWTH.md의 Decision Table 기준으로 점검:
 - `## Log`에 기록된 작업 중 재사용 가능한 지식이 있는가?
 - 오류/수정에서 학습한 규칙이 있는가?
 - `## Retries`에 반복 실패 패턴이 있는가? → RULES.md에 등록
+  - RULES 추가·확장 전 `aib rules check "<새 규칙>"`(aib 1.7.0+, 없으면 RULES.md 직접 검색)로 비교할 항목을 찾는다. 적용 조건과 의미가 같을 때만 합친다. 합친 결과가 600B를 넘으면 상세는 wiki 토픽으로 옮기고 포인터만 남긴다.
 
 ### 2단계: Wiki Extractions 기록
 `sessions/{id}.md`의 `## Wiki Extractions`에 갱신 내역을 기록한다.

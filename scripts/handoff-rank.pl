@@ -200,6 +200,20 @@ sub score_chunk {
     return ($score, [sort(uniq(@matched))]);
 }
 
+# Best score a chunk could get for this query: every plain gram plus each fired
+# alias group's best term (used by `aib rules check` to normalize).
+sub max_score {
+    my ($idf, $fired, $plain) = @_;
+    my $m = 0;
+    $m += $idf->($_) for @$plain;
+    for my $grp (@$fired) {
+        my $best = 0;
+        for my $t (@$grp) { my $s = 0; $s += $idf->($_) for grams_of_tokens(@{ $t->{toks} }); $best = $s if $s > $best }
+        $m += $best;
+    }
+    return $m;
+}
+
 sub by_rank { return $b->{score} <=> $a->{score} || $b->{date} cmp $a->{date} || $a->{path} cmp $b->{path} || $a->{line} <=> $b->{line} }
 
 sub item_json {
@@ -262,6 +276,7 @@ sub main {
     @scored = sort by_rank @scored;
     my @expanded = uniq(@qtoks, map { map { $_->{str} } @$_ } @$fired);
     my %out = (query_expanded => \@expanded, chunks => $n + 0);
+    $out{max_score} = 0 + sprintf('%.4f', max_score($idf, $fired, $plain));
     if ($OPT{flat}) { my @top = dedupe(@scored); splice(@top, $OPT{limit}) if @top > $OPT{limit}; $out{items} = [ map { item_json($_) } @top ] }
     else            { $out{groups} = group_output(@scored) }
     print JSON::PP->new->utf8->canonical(1)->encode(\%out), "\n";

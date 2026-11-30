@@ -51,6 +51,7 @@ if [ -f "$_AIB_DIET_SH" ]; then
     source "$_AIB_DIET_SH"
 else
     cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_check() { echo "rules check unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 _AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
 if [ -f "$_AIB_HANDOFF_SH" ]; then
@@ -2751,6 +2752,13 @@ case "${1:-}" in
         esac
         ;;
     handoff) shift; cmd_handoff "$@" ;;
+    rules)
+        shift
+        case "${1:-}" in
+            check) shift; cmd_rules_check "$@" ;;
+            *)     log_err "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]"; exit 1 ;;
+        esac
+        ;;
     context)
         shift
         case "${1:-}" in
@@ -2787,6 +2795,7 @@ case "${1:-}" in
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
+        echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
