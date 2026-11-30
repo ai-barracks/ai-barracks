@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1] - 2026-11-30
+
+### Fixed
+- **Codex SessionStart hook failed** (#30): Codex CLI showed `Hook failed └ hook returned invalid session start JSON output` on the first turn. `aib hook native codex` printed its session-file context as plain text starting with `[AIB SESSION]`, which Codex read as JSON. It now prints the documented form, `{"hookSpecificOutput":{"hookEventName":"SessionStart","additionalContext":"…"}}` (built with `jq`, the seal report included), and nothing else on stdout. Reproduced and checked with Codex CLI 0.160.0 in a terminal.
+- **Codex hooks registered twice** (#30): Codex merges user (`$CODEX_HOME/hooks.json`) and project (`.codex/hooks.json`) hooks and runs both, so every event ran the handler twice. `aib hooks codex install` (project) now skips when the user-level hooks are set, and `aib hooks codex install --user` (also run by `aib init`/`aib sync`) warns when the current project still registers them.
+- **Temp files and a stale lock after an early exit**: in a function whose body is a subshell, an explicit `exit` runs the EXIT trap after the function's locals are gone, so the trap cleaned nothing. A repeated `aib hooks codex install --user` that changed nothing left `.hooks.XXXXXX` in `~/.codex` (a dozen on one Mac), and a native hook that exited early after taking `sessions/.live/native/index.lock` (e.g. SessionEnd for a session that never started) could leave the lock, after which every Codex hook in that barrack gave up silently. Those variables are no longer `local`. Older `.hooks.XXXXXX` files can be deleted.
+
 ## [1.7.0] - 2026-11-30
 
 ### Added

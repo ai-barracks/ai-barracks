@@ -3,12 +3,23 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cd "$TMP"; touch AGENTS.md agent.yaml
-export AIB_LIVE_PID=$$ AIB_LIVE_LSTART="test"
+export AIB_LIVE_PID=$$ AIB_LIVE_LSTART="test" CODEX_HOME="$TMP/codex-home"  # never the real ~/.codex
 hook() { jq -n --arg event "$1" --arg sid "$2" '{hook_event_name:$event,session_id:$sid}' | "$ROOT/bin/aib" hook native codex; }
+# SessionStart answers in Codex's JSON form (issue #30: plain text starting
+# with "[AIB SESSION]" was read as JSON → "hook returned invalid session
+# start JSON output"). Nothing else on stdout.
 hook SessionStart one > first
 hook SessionStart two > second
-sid1=$(grep 'session file:' first | sed 's/.*sessions\///;s/\.md$//')
-sid2=$(grep 'session file:' second | sed 's/.*sessions\///;s/\.md$//')
+for out in first second; do
+    jq -e 'type == "object" and .hookSpecificOutput.hookEventName == "SessionStart"
+        and (.hookSpecificOutput.additionalContext | startswith("[AIB SESSION] Your session file: "))' "$out" >/dev/null \
+        || { echo "SessionStart output is not Codex JSON: $(cat "$out")" >&2; exit 1; }
+    [ "$(jq -s length "$out")" = 1 ] || { echo "more than one JSON value on stdout: $(cat "$out")" >&2; exit 1; }
+done
+ctx_of() { jq -r '.hookSpecificOutput.additionalContext' "$1" | sed -n 's/.*session file: .*sessions\/\(.*\)\.md$/\1/p'; }
+sid1=$(ctx_of first)
+sid2=$(ctx_of second)
+[ -n "$sid1" ] && [ -n "$sid2" ]
 [ "$sid1" != "$sid2" ]; [ "$(grep -c '| codex-native-' SESSIONS.md)" = 2 ]
 printf '\nUser log preserved\n' >> "sessions/$sid1.md"
 hook SessionStart one >/dev/null
@@ -18,6 +29,10 @@ jq -e '.state == "done"' "sessions/.live/$sid1.status" >/dev/null
 hook PermissionRequest two
 jq -e '.state == "blocked"' "sessions/.live/$sid2.status" >/dev/null
 hook SessionEnd one
+# An early exit must not leave the index lock behind (a stale lock silenced
+# every later hook in the barrack).
+hook SessionEnd never-started
+[ ! -d sessions/.live/native/index.lock ] || { echo "index lock left after an early exit" >&2; exit 1; }
 ! grep -qF "| $sid1 |" SESSIONS.md; grep -qF "| $sid2 |" SESSIONS.md
 hook SessionStart concurrent-a >/dev/null & p1=$!
 hook SessionStart concurrent-b >/dev/null & p2=$!

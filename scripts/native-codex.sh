@@ -13,7 +13,10 @@ _aib_codex_hooks_present() {
 # definition never changes, so Codex keeps the trust it gave it. Prints
 # "unchanged" when it was already complete. Never writes through a symlink.
 _aib_codex_hooks_write() (
-    local file="$1" dir tmp
+    # tmp is not `local`: after an explicit `exit` the EXIT trap runs once the
+    # function's locals are gone, and the temp file stayed behind.
+    local file="$1" dir
+    tmp=""
     dir="$(dirname "$file")"
     command -v jq >/dev/null || { log_err "jq is required"; exit 1; }
     [ ! -L "$file" ] || { log_err "Refusing symlinked hook configuration: $file"; exit 1; }
@@ -40,9 +43,15 @@ cmd_hooks_codex_install() {
         return
     fi
     (
-        local root="${1:-.}" result
+        local root="${1:-.}" result user
         cd "$root"
         [ ! -L .codex ] || { log_err "Refusing symlinked hook configuration"; exit 1; }
+        # Codex runs user and project hooks both (issue #30: every event twice).
+        user="$(_aib_codex_user_hooks_file)"
+        if _aib_codex_hooks_present "$user"; then
+            log_ok "Codex hooks already set for every barrack: $user — not adding project hooks (Codex would run them twice)."
+            exit 0
+        fi
         result="$(_aib_codex_hooks_write .codex/hooks.json)" || exit 1
         log_ok "Project Codex hooks $result. Trust this project and approve the exact definitions in Codex /hooks. No trust settings were changed."
         log_info "One install for every barrack instead: aib hooks codex install --user"
@@ -53,6 +62,9 @@ _aib_codex_install_user_hooks() {
     local file result
     file="$(_aib_codex_user_hooks_file)"
     result="$(_aib_codex_hooks_write "$file")" || return 1
+    if [ -f .codex/hooks.json ] && [ ! -L .codex/hooks.json ] && _aib_codex_hooks_present .codex/hooks.json; then
+        log_warn "$(pwd -P)/.codex/hooks.json also registers 'aib hook native codex' — Codex runs both, so every event runs twice. Remove aib's entries there."
+    fi
     if [ "$result" = unchanged ]; then
         log_ok "Codex hooks already set: $file"
     else
@@ -62,7 +74,7 @@ _aib_codex_install_user_hooks() {
 }
 
 cmd_hook_native_codex() (
-    # All output except SessionStart context and Stop JSON is intentionally empty.
+    # All output except SessionStart JSON context and Stop JSON is intentionally empty.
     local payload event native sid wrapped=false i tmp state
     payload=$(head -c 65536)
     event=$(printf '%s' "$payload" | jq -er '.hook_event_name | select(type=="string")' 2>/dev/null) || exit 0
@@ -73,7 +85,9 @@ cmd_hook_native_codex() (
     for i in sessions sessions/.live sessions/.live/native SESSIONS.md; do [ ! -L "$i" ] || exit 0; done
     mkdir -p sessions/.live/native
     # Bounded project-wide serialization; hooks in one event run concurrently.
-    local lock=sessions/.live/native/index.lock acquired=false
+    # Not `local`: the EXIT trap must still see it after an early `exit`
+    # (a lock left behind silenced every later hook in the barrack).
+    lock=sessions/.live/native/index.lock; acquired=false
     for i in {1..20}; do
         if mkdir "$lock" 2>/dev/null; then acquired=true; break; fi
         sleep 0.05
@@ -102,8 +116,12 @@ cmd_hook_native_codex() (
             if ! grep -qF "| $sid |" SESSIONS.md; then
                 printf '| %s | Codex CLI | %s | %s | (starting) |\n' "$sid" "$(date '+%m-%d %H:%M')" "$(date '+%m-%d %H:%M')" >> SESSIONS.md
             fi
-            printf '[AIB SESSION] Your session file: %s/%s\nUpdate Task, Log, Decisions and Blockers during meaningful work. Do not use shared sessions/.active for identity.\n' "$(pwd -P)" "$ctx"
-            _aib_seal_report || true
+            # Codex's JSON form (issue #30: plain text starting with "[" was
+            # parsed as JSON and the hook marked failed).
+            local context
+            context="$(printf '[AIB SESSION] Your session file: %s/%s\nUpdate Task, Log, Decisions and Blockers during meaningful work. Do not use shared sessions/.active for identity.\n' "$(pwd -P)" "$ctx"
+                       _aib_seal_report || true)"
+            jq -cn --arg c "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
             state=working ;;
         SessionEnd)
             [ -f "$ctx" ] || exit 0

@@ -684,9 +684,9 @@ aib hooks codex install /path/to/barrack  # 그 프로젝트만: .codex/hooks.js
 # 그다음 Codex에서 /hooks → 'aib hook native codex'를 한 번 신뢰
 ```
 
-Codex는 사용자 전역(`$CODEX_HOME/hooks.json`)과 프로젝트(`.codex/hooks.json`) hook을 모두 읽고, 관리되지 않는 hook은 신뢰해야 실행합니다(hook 내용의 해시로 기억하므로 내용이 바뀔 때만 다시 묻습니다). aib의 hook은 배럭(`agent.yaml`이 있거나 레지스트리에 등록된 폴더) 밖에서는 아무것도 쓰지 않습니다. 지원되는 Codex에서만 적용됩니다. 설정 설치가 실행·trust를 보장하지 않으며 trust를 자동 우회하지 않습니다. 이전 CLI는 `aib start codex` wrapper를 계속 사용합니다. [공식 hooks 문서](https://learn.chatgpt.com/docs/hooks)를 확인하세요.
+Codex는 사용자 전역(`$CODEX_HOME/hooks.json`)과 프로젝트(`.codex/hooks.json`) hook을 모두 읽고, 관리되지 않는 hook은 신뢰해야 실행합니다(hook 내용의 해시로 기억하므로 내용이 바뀔 때만 다시 묻습니다). 두 곳에 모두 있으면 같은 hook이 이벤트마다 두 번 돌기 때문에, 전역 hook이 있으면 프로젝트 설치는 건너뛰고, 전역 설치는 현재 프로젝트에 남은 aib hook을 경고합니다(v1.7.1). aib의 hook은 배럭(`agent.yaml`이 있거나 레지스트리에 등록된 폴더) 밖에서는 아무것도 쓰지 않습니다. 지원되는 Codex에서만 적용됩니다. 설정 설치가 실행·trust를 보장하지 않으며 trust를 자동 우회하지 않습니다. 이전 CLI는 `aib start codex` wrapper를 계속 사용합니다. [공식 hooks 문서](https://learn.chatgpt.com/docs/hooks)를 확인하세요.
 
-Native payload의 session ID로 routing하므로 같은 app-server PID의 대화들을 분리합니다. Resume/compact는 기존 로그를 보존하고 SessionStart에서 identity를 재주입합니다. SessionEnd는 3초 제한 안의 metadata 정리만 수행하며 LLM summary를 실행하지 않습니다. Stop은 Codex가 요구하는 JSON을 반환합니다. Native index lock은 1초 이내 대기 후 fail-closed합니다. 강제 종료로 `sessions/.live/native/index.lock`이 남았다면 **모든 해당 프로젝트 Codex hook 프로세스가 종료된 것을 확인한 후에만** 빈 lock directory를 제거하세요.
+Native payload의 session ID로 routing하므로 같은 app-server PID의 대화들을 분리합니다. Resume/compact는 기존 로그를 보존하고 SessionStart에서 identity를 재주입합니다. SessionEnd는 3초 제한 안의 metadata 정리만 수행하며 LLM summary를 실행하지 않습니다. SessionStart는 세션 파일 안내를 Codex의 JSON 형식(`hookSpecificOutput.additionalContext`)으로, Stop은 Codex가 요구하는 JSON을 반환합니다(v1.7.1 전에는 SessionStart가 `[AIB SESSION]`으로 시작하는 일반 텍스트라 Codex가 JSON으로 읽다 "invalid session start JSON output"으로 실패 처리). Native index lock은 1초 이내 대기 후 fail-closed합니다. 강제 종료로 `sessions/.live/native/index.lock`이 남았다면 **모든 해당 프로젝트 Codex hook 프로세스가 종료된 것을 확인한 후에만** 빈 lock directory를 제거하세요.
 
 ### Verification
 
