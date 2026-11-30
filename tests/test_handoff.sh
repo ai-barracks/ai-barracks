@@ -166,6 +166,10 @@ PY
 b="$(fresh_preview | jq -c .summary.blockers)"
 echo "$b" | grep -q "hidden\|code sample" && fail "comment/fence in blockers: $b"
 echo "$b" | grep -q "인증 대기 중" && echo "$b" | grep -q "하위 메모" || fail "continuation/nested missing: $b"
+printf '## Blockers\n<!-- 예: ``` 짝 없는 펜스\n-->\n- 실제 블로커\n' > sessions/claude-20261130-100000-bbbbbbbb.md
+b2="$(h claude-20261130-100000-bbbbbbbb --json --query '' 2>/dev/null | jq -c .summary.blockers)"
+[ "$b2" = '["실제 블로커"]' ] || fail "fence inside a comment swallowed a blocker: $b2"
+rm sessions/claude-20261130-100000-bbbbbbbb.md
 pass "t_summary_markdown"
 cp "$TMP/src.bak" "sessions/$SID.md"
 
@@ -176,6 +180,13 @@ nid="$(echo "$pv" | jq -r '[.groups[].items[] | select(.path=="wiki/topics/neste
 F="$(h "$SID" --write --preview "$npid" --pick "$nid" --json 2>/dev/null | jq -r .file)"
 grep -q "(상위: 테스트 환경에서만)" "$F" || fail "parent context missing: $(cat "$F")"
 grep -q "운영 환경에서는 실행 금지" "$F" || fail "long bullet truncated"
+printf -- '- 최상위 조건\n  - 중간 조건 A\n    - 깊은 원격 항목 tmux\n' > wiki/topics/deep.md
+pv="$(fresh_preview "깊은 원격 항목 tmux")"; dpid="$(echo "$pv" | jq -r .preview_id)"
+did="$(echo "$pv" | jq -r '[.groups[].items[] | select(.path=="wiki/topics/deep.md" and (.text|test("깊은")))][0].id')"
+echo "$pv" | jq -e --arg i "$did" '[.groups[].items[] | select(.id==$i)][0].parent == "최상위 조건 > 중간 조건 A"' >/dev/null || fail "ancestor chain: $(echo "$pv" | jq -c --arg i "$did" '[.groups[].items[] | select(.id==$i)][0].parent')"
+sed -i '' 's/중간 조건 A/중간 조건 B/' wiki/topics/deep.md
+h "$SID" --write --preview "$dpid" --pick "$did" >/dev/null 2>&1; [ $? = 2 ] || fail "middle ancestor change must be stale"
+rm wiki/topics/deep.md
 pass "t_parent_and_long_text"
 
 # Stale: a case-only change and a parent-only change are both changes.
@@ -205,6 +216,11 @@ pass "t_add_intermediate_symlink"
 mkdir -p sessions/.handoff/.lock && echo 999999 > sessions/.handoff/.lock/pid
 h "$SID" --write --json >/dev/null 2>&1 || fail "dead-owner lock not taken over"
 [ ! -d sessions/.handoff/.lock ] || fail "lock left behind"
+mkdir -p sessions/.handoff/.lock && touch -t 202601010000 sessions/.handoff/.lock
+h "$SID" --write --json >/dev/null 2>&1 || fail "orphan lock without pid not taken over"
+mkdir -p "$TMP/extlock" && echo 999999 > "$TMP/extlock/pid" && ln -s "$TMP/extlock" sessions/.handoff/.lock
+h "$SID" --write >/dev/null 2>&1; [ $? = 1 ] && [ -f "$TMP/extlock/pid" ] || fail "symlinked lock must be refused and its target kept"
+rm sessions/.handoff/.lock
 pass "t_lock_dead_owner"
 
 # TTL is enforced when loading a preview.

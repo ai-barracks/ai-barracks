@@ -113,18 +113,19 @@ sub parse_bullets {
     my (@out, @stack);
     for my $i (0 .. $#$lines) {
         my $l = $lines->[$i];
+        if ($comment) { $comment = 0 if $l =~ /-->/; next }       # a fence inside a comment is text
+        if (!$fence && $l =~ /^\s*<!--/) { $comment = 1 unless $l =~ /-->/; $cur = undef; next }
         if ($l =~ /^\s*(?:```|~~~)/) { $fence = !$fence; $cur = undef; next }
         next if $fence;
-        if ($comment) { $comment = 0 if $l =~ /-->/; next }
-        if ($l =~ /^\s*<!--/) { $comment = 1 unless $l =~ /-->/; $cur = undef; next }
         if ($l =~ /^#\s+(.*)$/)  { $h1 = $1 if $h1 eq ''; ($cur, @stack) = (undef); next }
         if ($l =~ /^##\s+(.*)$/) { ($h2, $h2date) = ($1, first_date($1)); ($cur, @stack) = (undef); next }
         if ($l =~ /^#{3,}\s/)    { ($cur, @stack) = (undef); next }
         if ($l =~ /^(\s*)[-*]\s+(.*)$/) {
             my $ind = length $1;
             pop @stack while @stack && $stack[-1]{indent} >= $ind;
+            # parent = top-level ancestor (summary grouping); ancestors = every level above.
             $cur = { line => $i + 1, indent => $ind, text => $2, h1 => $h1, h2 => $h2, h2date => $h2date,
-                     parent => (@stack ? $stack[0] : undef) };
+                     parent => (@stack ? $stack[0] : undef), ancestors => [@stack] };
             push @stack, $cur;
             push @out, $cur if section_ok($kind, $h2);
             next;
@@ -160,7 +161,7 @@ sub file_chunks {
     for my $b (parse_bullets([split /\r?\n/, $text, -1], $kind)) {
         my $body = $b->{text};
         $body =~ s/\s+/ /g; $body =~ s/^ | $//g;
-        my $ptext = $b->{parent} ? $b->{parent}{text} : '';
+        my $ptext = join(' > ', map { $_->{text} } @{ $b->{ancestors} });
         my $date = first_date($body) || first_date($ptext) || $b->{h2date} || $fdate;
         my @toks = tokens("$b->{h1} $b->{h2} $ptext $body");
         (my $parent = $ptext) =~ s/\s+/ /g;

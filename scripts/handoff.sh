@@ -51,7 +51,8 @@ EOF
 # Every path handoff writes through must be a real directory/file, never a symlink.
 _handoff_safe_paths() {
     local p
-    for p in sessions "$_HANDOFF_DIR" "$_HANDOFF_DIR/previews" "$_HANDOFF_DIR/log.jsonl" "$_HANDOFF_DIR/.gitignore"; do
+    for p in sessions "$_HANDOFF_DIR" "$_HANDOFF_DIR/previews" "$_HANDOFF_DIR/log.jsonl" "$_HANDOFF_DIR/.gitignore" \
+             "$_HANDOFF_DIR/.lock" "$_HANDOFF_DIR/.lock/pid"; do
         [ -L "$p" ] && { log_err "handoff: refusing to write through a symlink: $p"; return 1; }
     done
     return 0
@@ -173,19 +174,40 @@ _handoff_stale_items() {
         | all([$s.groups[].items[]][] | select(.id as $i | $ids | index($i)); $now[.id] == .hash)' >/dev/null || return 1
 }
 
-# A lock directory holding the owner's pid; a lock whose owner is gone is taken over.
+# _handoff_reclaim <lockdir> <owner seen>: take over a lock whose owner is gone. The
+# rename is atomic, so of two reclaimers only one gets the directory; if what it got
+# is not the lock it judged (a new owner took it meanwhile), it is put back.
+_handoff_reclaim() {
+    local d="$1" seen="$2" moved="$1.reclaim.$$" now
+    mv "$d" "$moved" 2>/dev/null || return 0
+    now=$(cat "$moved/pid" 2>/dev/null || true)
+    if [ "$now" = "$seen" ]; then rm -f "$moved/pid"; rmdir "$moved" 2>/dev/null || true
+    else mv "$moved" "$d" 2>/dev/null || true; fi
+}
+
+# A lock directory holding the owner's pid. Taken over when the owner is gone, or
+# when it has no pid and is older than a minute (owner died between mkdir and pid).
 _handoff_lock() {
     local d="$_HANDOFF_DIR/.lock" i=0 owner
     while ! mkdir "$d" 2>/dev/null; do
+        [ -L "$d" ] && { log_err "handoff: refusing a symlinked lock: $d"; return 1; }
         owner=$(cat "$d/pid" 2>/dev/null || true)
-        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then rm -f "$d/pid"; rmdir "$d" 2>/dev/null; continue; fi
+        if { [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; } \
+           || { [ -z "$owner" ] && [ -n "$(find "$d" -maxdepth 0 -mmin +1 2>/dev/null)" ]; }; then
+            _handoff_reclaim "$d" "$owner"; continue
+        fi
         i=$((i + 1))
         [ "$i" -ge 100 ] && { log_err "handoff: $d is held by pid ${owner:-?}; try again"; return 1; }
         sleep 0.1
     done
     printf '%s\n' "$$" > "$d/pid"
 }
-_handoff_unlock() { rm -f "$_HANDOFF_DIR/.lock/pid"; rmdir "$_HANDOFF_DIR/.lock" 2>/dev/null || true; }
+_handoff_unlock() {
+    local d="$_HANDOFF_DIR/.lock"
+    [ -L "$d" ] && return 0
+    [ "$(cat "$d/pid" 2>/dev/null || true)" = "$$" ] || return 0   # only the owner unlocks
+    rm -f "$d/pid"; rmdir "$d" 2>/dev/null || true
+}
 
 _handoff_expired() {
     [ -n "$(find "$1" -mmin +"$_HANDOFF_PREVIEW_TTL_MIN" 2>/dev/null)" ]
