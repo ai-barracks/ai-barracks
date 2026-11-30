@@ -899,6 +899,7 @@ cmd_init() {
         mkdir -p "$target/wiki/topics"
         cp "$TEMPLATE_DIR/wiki/Index.md" "$target/wiki/Index.md"
         cp "$TEMPLATE_DIR/wiki/Log.md" "$target/wiki/Log.md"
+        [ -f "$TEMPLATE_DIR/wiki/Aliases.md" ] && cp "$TEMPLATE_DIR/wiki/Aliases.md" "$target/wiki/Aliases.md"
         log_ok "wiki/ directory created"
     else
         log_warn "wiki/ already exists, skipping"
