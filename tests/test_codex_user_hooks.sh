@@ -38,6 +38,25 @@ mkdir -p "$TMP/linked/.codex"; echo '{"hooks":{}}' > "$TMP/dotfile.json"; ln -s 
 if HOME="$TMP/linked" "$AIB" hooks codex install --user >/dev/null 2>&1; then fail "wrote through a symlink"; fi
 [ "$(cat "$TMP/dotfile.json")" = '{"hooks":{}}' ] || fail "symlink target changed"
 
+# 3b. Re-running an install that changes nothing leaves no temp file behind
+#     (~/.codex had a dozen .hooks.XXXXXX from repeated syncs).
+"$AIB" hooks codex install --user >/dev/null 2>&1
+[ -z "$(find "$HOME/.codex" -name '.hooks.*')" ] || fail "temp files left: $(ls -a "$HOME/.codex")"
+
+# 3c. Issue #30: Codex merges user and project hooks and runs both, so the
+#     same handler ran twice. A project install skips when the user-level
+#     hooks are already set; a user install warns about a project that
+#     still registers them.
+mkdir -p "$TMP/proj"
+out="$(cd "$TMP/proj" && "$AIB" hooks codex install 2>&1)" || fail "project install failed: $out"
+[ ! -e "$TMP/proj/.codex/hooks.json" ] || fail "project hooks added although user hooks are set: $(cat "$TMP/proj/.codex/hooks.json")"
+echo "$out" | grep -q "$HOOKS" || fail "project install did not say the user-level hooks cover it: $out"
+mkdir -p "$TMP/proj/.codex"
+printf '{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"aib hook native codex","timeout":3}]}]}}' > "$TMP/proj/.codex/hooks.json"
+out="$(cd "$TMP/proj" && "$AIB" hooks codex install --user 2>&1)" || fail "user install failed: $out"
+echo "$out" | grep -q "twice" || fail "user install did not warn about the project's duplicate hooks: $out"
+rm -rf "$TMP/proj"
+
 # 4. aib init with Codex installed sets the hooks up; AIB_CODEX_HOOKS=0 opts out;
 #    a missing Claude is not asked about without a terminal.
 mkdir -p "$TMP/bin"; printf '#!/bin/sh\necho "0.167.0"\n' > "$TMP/bin/codex"; chmod +x "$TMP/bin/codex"
