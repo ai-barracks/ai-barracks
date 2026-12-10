@@ -45,6 +45,30 @@ else
     cmd_archive() { echo "transcript archive unavailable: ${_AIB_ARCHIVE_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 
+# Markdown state shared by the readers of session headers, ## Log and RULES.md bullets:
+# md_skip() is 1 for a line inside or delimiting a fenced block (``` or ~~~, closed only
+# by the same character at least as long) or an HTML comment, else 0. A list item may
+# open either ("- ```sh", "- <!--"); a comment opened after content ("<div><!--") hides
+# the lines after it. Inside a comment fences mean nothing, and inside a fence comments.
+_AIB_MD_AWK='
+function md_skip(   s, t, c) {
+    s = $0; sub(/^[ \t]+/, "", s)
+    if (md_fence != "") {
+        t = s; sub(/[ \t]+$/, "", t)
+        c = substr(md_fence, 1, 1)
+        if (t ~ /^(`+|~+)$/ && substr(t, 1, 1) == c && length(t) >= length(md_fence)) md_fence = ""
+        return 1
+    }
+    if (md_comment) { if (index($0, "-->")) md_comment = 0; return 1 }
+    t = s; sub(/^- /, "", t)
+    if (match(t, /^(````*|~~~~*)/)) { md_fence = substr(t, 1, RLENGTH); return 1 }
+    if (index(t, "<!--") == 1) { if (!index(substr(t, 5), "-->")) md_comment = 1; return 1 }
+    c = index($0, "<!--")
+    if (c > 0 && !index(substr($0, c + 4), "-->")) md_comment = 1
+    return 0
+}
+'
+
 # Context diet + handoff (aib 1.7.0): optional at load time like the archive.
 _AIB_DIET_SH="$(dirname "$TEMPLATE_DIR")/scripts/context-diet.sh"
 if [ -f "$_AIB_DIET_SH" ]; then
@@ -1510,20 +1534,35 @@ _AIB_CHECK_SINCE_DEFAULT="20261211"
 
 # _aib_header_field <file> <name>: the value of "- **<name>**:" (or "- **<name>:**") in
 # the session header — the lines before the first "## " — with surrounding space
-# trimmed. Non-zero when the header has no such line. The same text further down
-# (an example in the Log, a code block) is not the field.
+# trimmed. Non-zero when the header has no such line, or has it twice (ambiguous: a
+# Task read as "(pending)" may delete a session). The same text further down
+# (an example in the Log) or in a comment or code block is not the field.
 _aib_header_field() {
     local value
-    value=$(awk -v n="$2" '
+    value=$(awk -v n="$2" "$_AIB_MD_AWK"'
+        { if (md_skip()) next }
         /^## / { exit }
-        {   s = $0; sub(/^[ \t]+/, "", s)
+        {   s = $0; sub(/^[ \t]+/, "", s); m = 0
             p1 = "- **" n "**:"; p2 = "- **" n ":**"
-            if (index(s, p1) == 1) { print substr(s, length(p1) + 1); found = 1; exit }
-            if (index(s, p2) == 1) { print substr(s, length(p2) + 1); found = 1; exit } }
-        END { exit (found ? 0 : 1) }' "$1" 2>/dev/null) || return 1
+            if (index(s, p1) == 1) { v = substr(s, length(p1) + 1); m = 1 }
+            else if (index(s, p2) == 1) { v = substr(s, length(p2) + 1); m = 1 }
+            if (m && ++found == 1) first = v }
+        END { if (found == 1) print first; exit (found == 1 ? 0 : 1) }' "$1" 2>/dev/null) || return 1
     value="${value#"${value%%[![:space:]]*}"}"
     value="${value%"${value##*[![:space:]]}"}"
     printf '%s\n' "$value"
+}
+
+# _aib_valid_ymd <YYYYMMDD>: a real calendar date (month lengths, leap years).
+_aib_valid_ymd() {
+    [[ "$1" =~ ^([0-9]{4})([0-9]{2})([0-9]{2})$ ]] || return 1
+    local y=$((10#${BASH_REMATCH[1]})) m=$((10#${BASH_REMATCH[2]})) d=$((10#${BASH_REMATCH[3]})) max=31
+    [ "$y" -ge 1 ] && [ "$m" -ge 1 ] && [ "$m" -le 12 ] && [ "$d" -ge 1 ] || return 1
+    case "$m" in
+        4|6|9|11) max=30 ;;
+        2) max=28; if { [ $((y % 4)) -eq 0 ] && [ $((y % 100)) -ne 0 ]; } || [ $((y % 400)) -eq 0 ]; then max=29; fi ;;
+    esac
+    [ "$d" -le "$max" ]
 }
 
 # _aib_check_since: AIB_CHECK_SINCE when it is a real YYYYMMDD date, else the default
@@ -1531,11 +1570,22 @@ _aib_header_field() {
 _aib_check_since() {
     local v="${AIB_CHECK_SINCE:-}"
     [ -z "$v" ] && { echo "$_AIB_CHECK_SINCE_DEFAULT"; return 0; }
-    if [[ "$v" =~ ^(19|20|21)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$ ]]; then
+    if _aib_valid_ymd "$v"; then
         echo "$v"; return 0
     fi
     log_warn "AIB_CHECK_SINCE='${v}' is not a YYYYMMDD date — using ${_AIB_CHECK_SINCE_DEFAULT}"
     echo "$_AIB_CHECK_SINCE_DEFAULT"
+}
+
+# _aib_log_entries <file>: the "- [" entries of the "## Log" section (that exact
+# heading), outside code blocks and comments. Non-zero when the file is unreadable.
+_aib_log_entries() {
+    [ -r "$1" ] || return 1
+    awk "$_AIB_MD_AWK"'
+        { if (md_skip()) next }
+        /^## / { inside = ($0 ~ /^## Log[ \t]*$/); next }
+        inside && /^- \[/ { n++ }
+        END { print n + 0 }' "$1"
 }
 
 # _aib_check_missing <file> <session_id> <task> <log_entries>: true when the Done·Check
@@ -1696,10 +1746,8 @@ cmd_hook_end() {
 
         # Check: Done·Check result (1.8.0, warn only). Log entries are counted in ## Log
         # only (Retries and dated Decisions are not Log); an unreadable Log is no verdict.
-        local log_body log_entries=0
-        if log_body=$(_aib_section_body "$ctx_file" "Log"); then
-            log_entries=$(grep -c '^- \[' <<<"$log_body") || log_entries=0
-        fi
+        local log_entries
+        log_entries=$(_aib_log_entries "$ctx_file") || log_entries=0
         if _aib_check_missing "$ctx_file" "$session_id" "$task_field" "$log_entries"; then
             violations="${violations}CHECK_MISSING: Check 결과가 없음(경고만). 끝낼 때 '- **Check**: <방법> → 통과|실패|생략: 사유|미실시 (<증거 요지>)'로 적으세요.\n"
         fi
@@ -2049,7 +2097,15 @@ cmd_wiki_lint() {
     # 2. Index.md vs topics/ directory mismatch
     if [ -f "wiki/Index.md" ] && [ -d "wiki/topics" ]; then
         # Files referenced in Index but missing on disk
-        { grep -o "topics/[^)]*\.md" wiki/Index.md 2>/dev/null || true; } | sort -u | while read -r ref; do
+        # No link is fine (grep exit 1); a read error is an issue, not "no issues".
+        local refs rc=0
+        refs=$(grep -o "topics/[^)]*\.md" wiki/Index.md 2>/dev/null) || rc=$?
+        if [ "$rc" -gt 1 ]; then
+            echo -e "  ${RED}[UNREADABLE]${NC} wiki/Index.md (grep exit ${rc})" >&2
+            issues=$((issues + 1))
+        fi
+        printf '%s\n' "$refs" | sort -u | while read -r ref; do
+            [ -n "$ref" ] || continue
             if [ ! -f "wiki/${ref}" ]; then
                 echo -e "  ${RED}[MISSING]${NC} Index.md → ${ref} (file not found)" >&2
                 issues=$((issues + 1))
@@ -2589,7 +2645,8 @@ cmd_sessions_clean() {
         # Skip active sessions
         [ "$status_field" = "active" ] && continue
 
-        if [ "$task_field" = "(pending)" ] && [ "$log_count" -eq 0 ]; then
+        # Same guard as hook end: a session with records (Decisions, Blockers, ...) is never empty.
+        if [ "$task_field" = "(pending)" ] && [ "$log_count" -eq 0 ] && ! _aib_session_has_records "$ctx_file"; then
             local session_id seal_state
             session_id=$(basename "$ctx_file" .md)
             # A sealed file that changed after its seal is evidence — never delete it here.

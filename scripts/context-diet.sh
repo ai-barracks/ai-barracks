@@ -22,14 +22,12 @@ _budget_files_json() {
 _AIB_TAB="$(printf '\t')"
 
 # _md_bullets <file>: "<line>\t<bytes>\t<text>" for each top-level "- " bullet outside
-# fenced code blocks and HTML comments (an example in a fence is not a rule).
+# fenced code blocks and HTML comments (an example in a fence is not a rule). The
+# Markdown state is bin/aib's md_skip (_AIB_MD_AWK).
 _md_bullets() {
     [ -f "$1" ] || return 0
-    LC_ALL=C awk '
-        /^[ \t]*(```|~~~)/ { fence = !fence; next }
-        fence { next }
-        incomment { if (index($0, "-->")) incomment = 0; next }
-        /^[ \t]*<!--/ { if (!index($0, "-->")) incomment = 1; next }
+    LC_ALL=C awk "${_AIB_MD_AWK:?}"'
+        { if (md_skip()) next }
         /^- / { printf "%d\t%d\t%s\n", NR, length($0), $0 }' "$1"
 }
 

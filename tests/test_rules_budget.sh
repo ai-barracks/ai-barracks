@@ -99,6 +99,57 @@ pass "context budget: bullets in code fences and HTML comments are not rules"
 
 # A large RULES.md: the helper succeeds (no SIGPIPE status from sort | head).
 LC_ALL=C awk 'BEGIN { for (i = 0; i < 100000; i++) printf "- [2026-01-01] rule %d\n", i }' > RULES.md
-( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; set -o pipefail; _rules_by_review RULES.md 5 >/dev/null ) || fail "large RULES.md: helper exit status $?"
+( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; set -o pipefail; _rules_by_review RULES.md 5 > "$TMP/large.json" ) || fail "large RULES.md: helper exit status $?"
+[ "$(jq -c '[.[] | .line]' "$TMP/large.json")" = "[1,2,3,4,5]" ] || fail "large RULES.md: the first five rules: $(head -c 200 "$TMP/large.json")"
 ( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; set -o pipefail; _budget_top_bullets RULES.md 5 >/dev/null ) || fail "large RULES.md: top bullets exit status $?"
 pass "large RULES.md: helpers exit 0"
+
+
+# --- re-review fixes (Codex gpt-6-astra, 2026-12-10) -------------------------------
+# Fences and comments in combination: a comment line ending in "~~~ -->", a fence
+# opened by a list item and closed indented, a longer fence holding a shorter one,
+# a tilde fence holding backticks, a comment opened by "- <!--" or after content.
+cat > RULES.md <<'EOF2'
+# Rules
+<!--
+- hidden 1
+~~~ -->
+- [2026-01-01] real A
+- ```sh
+- code 1
+  ```
+- [2026-01-02] real B
+````
+```
+- code 2
+````
+- [2026-01-03] real C
+~~~
+```
+- code 3
+~~~
+- [2026-01-04] real D
+- <!--
+```
+- hidden 2
+-->
+- [2026-01-05] real E
+<div><!--
+- hidden 3
+-->
+- [2026-01-06] real F
+EOF2
+out="$("$AIB_BIN" context budget --json 2>/dev/null)" || fail "budget exit (composite)"
+got=$(echo "$out" | jq -c '[.rules_budget.oldest[] | .date]')
+[ "$got" = '["2026-01-01","2026-01-02","2026-01-03","2026-01-04","2026-01-05"]' ] || fail "composite fences and comments: $got"
+n=$(AIB_SOURCE_ONLY=1 bash -c 'source "$1"; _md_bullets RULES.md | wc -l' _ "$AIB_BIN" | tr -d ' ')
+[ "$n" = 6 ] || fail "composite: exactly the 6 real rules: $n"
+pass "context budget: fences and comments in combination"
+
+# wiki lint reports an unreadable Index instead of passing it.
+chmod 000 wiki/Index.md
+"$AIB_BIN" wiki lint >/dev/null 2>"$TMP/lint.err"
+chmod 644 wiki/Index.md
+grep -q "UNREADABLE" "$TMP/lint.err" || fail "unreadable Index is reported: $(cat "$TMP/lint.err")"
+grep -q "no issues found" "$TMP/lint.err" && fail "unreadable Index is not 'no issues'"
+pass "wiki lint: an unreadable Index is an issue"

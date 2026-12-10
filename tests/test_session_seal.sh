@@ -131,7 +131,7 @@ ESID="$(ls -t sessions/codex-native-*.md | head -1 | xargs basename | sed 's/\.m
 [ "$ESID" != "$NSID" ] || fail "expected a second native session"
 native SessionEnd thread-empty
 [ -f "sessions/.seals/${ESID}.sha256" ] || fail "empty native session should be sealed"
-printf '\nnote\n' >> "sessions/${ESID}.md"   # still pending/no log, but changed
+printf '\n<!-- note -->\n' >> "sessions/${ESID}.md"   # still pending/no log/no records, but changed
 "$AIB_BIN" sessions clean >/dev/null 2>&1
 [ -f "sessions/${ESID}.md" ] || fail "clean deleted a modified sealed session"
 "$AIB_BIN" sessions seal "$ESID" >/dev/null 2>&1 || fail "approve empty native session"
