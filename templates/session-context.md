@@ -6,6 +6,8 @@
 - **Ended**: (active)
 - **Status**: active
 - **Task**: {{TASK}}
+- **Done**: (pending)
+- **Check**: (pending)
 - **Continues**: (없음)
 
 ## Log

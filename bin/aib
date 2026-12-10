@@ -1387,7 +1387,7 @@ cmd_hook_start() {
     # === LLM Context Injection (stdout → LLM) ===
     echo "[AIB SESSION] Your session file: sessions/${session_id}.md"
     echo "[AIB SESSION] You MUST update this file during work:"
-    echo "  - Update **Task** field with the actual task description on first user message"
+    echo "  - Update **Task** field with the actual task description on first user message, with **Done** (what finishes it) and **Check** (how you verify it); at the end write the result after → (통과|실패|생략: 사유|미실시)"
     echo "  - Append to ## Log when completing meaningful work: - [HH:MM] <request> → <result>"
     echo "  - Record key decisions in ## Decisions"
     echo "  - Record blockers in ## Blockers"
@@ -1502,6 +1502,25 @@ cmd_hook_start() {
             echo "To continue this session, the LLM should read sessions/$(basename "$latest") and update its own session file."
         fi
     fi
+}
+
+# Done·Check (1.8.0): sessions whose ID date is on or after this day (the day after
+# 1.8.0; override with AIB_CHECK_SINCE=YYYYMMDD) should end with a Check result.
+_AIB_CHECK_SINCE_DEFAULT="20261211"
+
+# _aib_check_missing <file> <session_id> <task> <log_count>: true when the Done·Check
+# protocol applies (ID date >= AIB_CHECK_SINCE, a Task, at least one Log entry) and
+# the Check line has no result after "→". Any result counts — 미실시 honestly written
+# is not a warning. The result is the agent's own report: a wrong "통과" passes here.
+_aib_check_missing() {
+    local file="$1" sid="$2" task="$3" logs="$4" since="${AIB_CHECK_SINCE:-$_AIB_CHECK_SINCE_DEFAULT}" check
+    [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] || return 1
+    [ "${BASH_REMATCH[1]}" -ge "$since" ] 2>/dev/null || return 1
+    [ -n "$task" ] && [ "$task" != "(pending)" ] && [ "$logs" -ge 1 ] || return 1
+    check=$(grep -m1 '^- \*\*Check\*\*:' "$file" 2>/dev/null) || return 0
+    [[ "$check" == *"→"* ]] || return 0
+    [[ "${check##*→}" =~ [^[:space:]] ]] && return 1
+    return 0
 }
 
 # _aib_section_body <file> <name>: the lines of the "## <name>" section of a session
@@ -1638,6 +1657,11 @@ cmd_hook_end() {
                 return
             fi
             violations="${violations}TASK_PENDING: Task 필드가 업데이트되지 않음. 첫 사용자 메시지 후 반드시 Task를 설정하세요.\n"
+        fi
+
+        # Check: Done·Check result (1.8.0, warn only)
+        if _aib_check_missing "$ctx_file" "$session_id" "$task_field" "$log_count"; then
+            violations="${violations}CHECK_MISSING: Check 결과가 없음(경고만). 끝낼 때 '- **Check**: <방법> → 통과|실패|생략: 사유|미실시 (<증거 요지>)'로 적으세요.\n"
         fi
 
         # Check: Wiki Extractions — also accept "(없음" classification as valid
@@ -1970,6 +1994,16 @@ cmd_wiki_lint() {
                 issues=$((issues + 1))
             fi
         done
+    fi
+
+    # RULES.md ceiling (1.8.0): every session reads it before any work.
+    if [ -f RULES.md ] && declare -F _rules_budget_json >/dev/null; then
+        local rb
+        rb=$(_rules_budget_json 1)
+        if [ "$(jq -r .over <<<"$rb")" = true ]; then
+            echo -e "  ${YELLOW}[RULES OVER]${NC} RULES.md: $(jq -r '"\(.bytes) bytes > \(.max) — retire a rule into RULES.archive.md (oldest review first: RULES.md:\(.oldest[0].line // "?"))"' <<<"$rb")" >&2
+            issues=$((issues + 1))
+        fi
     fi
 
     # 2. Index.md vs topics/ directory mismatch
