@@ -1457,13 +1457,14 @@ cmd_hook_start() {
         # present — see wiki: AIB-Hook-Stale-Cleanup-Bug 변종 F.
         local wiki_body
         # Unreadable: no verdict (not "no extractions").
-        wiki_body=$(_aib_section_body "$prev_file" "Wiki Extractions") || continue
+        wiki_body=$(_aib_section_body "$prev_file" "Wiki Extractions" reopen) || continue
         if grep -q "## Wiki Extractions" "$prev_file" && [ -z "$wiki_body" ]; then
             local prev_status
             prev_status=$(grep "^\- \*\*Status\*\*:" "$prev_file" | sed 's/.*: //' || true)
             if [ "$prev_status" = "completed" ] || [ "$prev_status" = "interrupted" ]; then
-                local prev_decisions
-                prev_decisions=$(_aib_section_body "$prev_file" "Decisions" | grep -c '^- ') || true
+                local prev_decisions prev_decisions_body
+                prev_decisions_body=$(_aib_section_body "$prev_file" "Decisions") || continue
+                prev_decisions=$(grep -c '^- ' <<<"$prev_decisions_body") || true
                 local prev_logs
                 prev_logs=$(grep -c "^- \[" "$prev_file" 2>/dev/null) || prev_logs=0
                 echo "[AIB] Previous session $(basename "$prev_file" .md) has no Wiki Extractions."
@@ -1511,15 +1512,17 @@ cmd_hook_start() {
 # empty (GROWTH_MISSING always, Blockers never carried over) — tests/test_session_sections.sh.
 # A file it cannot read is a warning and a failure, never an empty section: callers
 # skip the check then instead of judging an empty one. As with the sed range, the
-# header that closes a section never opens one on the same line.
+# header that closes a section never opens one on the same line; pass "reopen" for
+# the old awk reading (the Wiki fallback), where any matching header starts one.
 _aib_section_body() {
-    local file="$1" name="$2"
+    local file="$1" name="$2" reopen=0
+    [ "${3:-}" = "reopen" ] && reopen=1
     if [ ! -r "$file" ]; then
         log_warn "cannot read ${file} (section ${name})"
         return 1
     fi
-    awk -v header="## ${name}" '
-        /^## / { if (inside) inside = 0; else inside = (index($0, header) == 1); next }
+    awk -v header="## ${name}" -v reopen="$reopen" '
+        /^## / { if (inside && !reopen) inside = 0; else inside = (index($0, header) == 1); next }
         inside && $0 !~ /^[[:space:]]*<!--/ && $0 !~ /^[[:space:]]*$/ { print }
     ' "$file"
 }
@@ -1649,7 +1652,7 @@ cmd_hook_end() {
         fi
 
         # Check: Unresolved blockers (carry-over to next session)
-        if [ -n "$blocker_content" ]; then
+        if $sections_read && [ -n "$blocker_content" ]; then
             violations="${violations}UNRESOLVED_BLOCKERS: 해소되지 않은 블로커 존재. 다음 세션에서 확인하세요.\n"
         fi
 

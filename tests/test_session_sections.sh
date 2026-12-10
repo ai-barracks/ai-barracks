@@ -76,6 +76,7 @@ _aib_section_body "$F" "Nope" >/dev/null || fail "a missing section is not an er
 [ "$(_aib_section_body "$F" "Identity Suggestions")" = "- not a decision, not a blocker" ] || fail "last section runs to the end of the file"
 printf '## Decisions\n- D1\n## Decisions (continued)\n- D2\n## Blockers\n## Decisions\n- D3\n' > "$TMP/adjacent.md"
 [ "$(_aib_section_body "$TMP/adjacent.md" "Decisions")" = $'- D1\n- D3' ] || fail "a header that closes a section does not open one (as the sed range)"
+[ "$(_aib_section_body "$TMP/adjacent.md" "Decisions" reopen)" = $'- D1\n- D2\n- D3' ] || fail "reopen: every matching header starts a section (the old Wiki awk)"
 write_session "$F" '' '' '(없음 — wiki: 오타 / RULES: 교정 없음 / SOUL: 해당 없음)'
 [ "$(_aib_section_body "$F" "Wiki Extractions")" = "(없음 — wiki: 오타 / RULES: 교정 없음 / SOUL: 해당 없음)" ] || fail "(없음 classification is read"
 WARN="$(_aib_section_body "$TMP/missing.md" "Decisions" 2>&1 >/dev/null)"; rc=$?
@@ -136,6 +137,20 @@ write_session "sessions/claude-20000101-000000-aaaaaaaa.md" $'- D1\n- D2' '' '' 
 OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fail "hook start failed"
 echo "$OUT" | grep -q "It had 0 log entries and 2 decisions" || fail "previous session's decisions not counted: $OUT"
 pass "hook start: a finished session's decisions are counted"
+
+# --- hook start: Wiki Extractions under a second same-prefix header still count ---
+rm -f sessions/*.md sessions/*.violations sessions/*.violations.delivered sessions/.active
+F2="sessions/claude-20000101-000000-bbbbbbbb.md"
+write_session "$F2" '- D1' '' '' '' completed
+python3 - "$F2" <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+t = t.replace("## Wiki Extractions\n", "## Wiki Extractions\n## Wiki Extractions (continued)\n- wiki/topics/x.md — 사실\n", 1)
+open(p, "w").write(t)
+PY
+OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fail "hook start failed"
+echo "$OUT" | grep -q "has no Wiki Extractions" && fail "extractions under '## Wiki Extractions (continued)' were missed: $OUT"
+pass "hook start: the Wiki fallback keeps the old awk reading"
 
 # --- an unreadable section is no verdict, not an empty one ---
 SID="$(cat sessions/.active)"
