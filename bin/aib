@@ -1513,13 +1513,17 @@ _AIB_CHECK_SINCE_DEFAULT="20261211"
 # the Check line has no result after "→". Any result counts — 미실시 honestly written
 # is not a warning. The result is the agent's own report: a wrong "통과" passes here.
 _aib_check_missing() {
-    local file="$1" sid="$2" task="$3" logs="$4" since="${AIB_CHECK_SINCE:-$_AIB_CHECK_SINCE_DEFAULT}" check
+    local file="$1" sid="$2" task="$3" logs="$4" since="${AIB_CHECK_SINCE:-$_AIB_CHECK_SINCE_DEFAULT}" check result
     [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] || return 1
     [ "${BASH_REMATCH[1]}" -ge "$since" ] 2>/dev/null || return 1
-    [ -n "$task" ] && [ "$task" != "(pending)" ] && [ "$logs" -ge 1 ] || return 1
+    [ -n "$task" ] && [ "$task" != "(pending)" ] && [ "$logs" -ge 1 ] 2>/dev/null || return 1
     check=$(grep -m1 '^- \*\*Check\*\*:' "$file" 2>/dev/null) || return 0
     [[ "$check" == *"→"* ]] || return 0
-    [[ "${check##*→}" =~ [^[:space:]] ]] && return 1
+    # The result is what follows the last "→" (the method may contain one too);
+    # the template's "(pending)" there is not a result.
+    result="${check##*→}"
+    result="${result#"${result%%[![:space:]]*}"}"
+    [ -n "$result" ] && [[ "$result" != "(pending)"* ]] && return 1
     return 0
 }
 

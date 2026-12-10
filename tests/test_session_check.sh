@@ -64,7 +64,7 @@ ONE='- [09:01] 작업 → 완료'
 
 export AIB_CHECK_SINCE=20000101
 # --- warns ----------------------------------------------------------------------
-for check in none '(pending)' 'tests/run.sh 실행' 'tests/run.sh 실행 →' 'tests/run.sh →   '; do
+for check in none '(pending)' 'tests/run.sh 실행' 'tests/run.sh 실행 →' 'tests/run.sh →   ' 'tests/run.sh → (pending)' 'A → B 비교 →  (pending)'; do
     SID=$(end_with '기능 추가' "$check" "$ONE") || fail "hook end did not finish ($check)"
     missing "$SID" || fail "no result must warn: Check=[$check]"
 done
@@ -72,7 +72,7 @@ grep -q "CHECK_MISSING: .*→" "sessions/${SID}.violations" || fail "the warning
 pass "hook end: CHECK_MISSING without a result after →"
 
 # --- does not warn --------------------------------------------------------------
-for check in 'tests/run.sh → 통과 (ALL PASS)' '조사만 → 생략: 코드 변경 없음' '화면 확인 → 미실시 (원격이라 승인 카드에 답할 수 없음)' 'CI → 실패 (macos job, 원인 분석 중)'; do
+for check in 'A → B 비교 → 통과 (같음)' 'tests/run.sh → 통과 (ALL PASS)' '조사만 → 생략: 코드 변경 없음' '화면 확인 → 미실시 (원격이라 승인 카드에 답할 수 없음)' 'CI → 실패 (macos job, 원인 분석 중)'; do
     SID=$(end_with '기능 추가' "$check" "$ONE") || fail "hook end did not finish ($check)"
     missing "$SID" && fail "a recorded result must not warn: Check=[$check]"
 done
