@@ -1431,8 +1431,10 @@ cmd_hook_start() {
     latest_prev=$(ls -t sessions/*.md 2>/dev/null | grep -v "${session_id}" | head -1 || true)
     if [ -n "$latest_prev" ] && [ -f "$latest_prev" ]; then
         local prev_blockers
-        prev_blockers=$(sed -n '/^## Blockers/,/^## /{/^<!--/d; /^## /d; /^$/d; p}' "$latest_prev" 2>/dev/null || true)
-        if [ -n "$prev_blockers" ]; then
+        if ! prev_blockers=$(_aib_section_body "$latest_prev" "Blockers" 2>/dev/null); then
+            echo "[AIB] Could not read the Blockers of $(basename "$latest_prev" .md) — check it yourself."
+            echo ""
+        elif [ -n "$prev_blockers" ]; then
             echo "[AIB BLOCKER] Previous session $(basename "$latest_prev" .md) has unresolved blockers:"
             echo "$prev_blockers"
             echo "[AIB] Address these if relevant to current work."
@@ -1454,17 +1456,14 @@ cmd_hook_start() {
         # produced false positives whenever the template's 4-line guidance comment block was
         # present — see wiki: AIB-Hook-Stale-Cleanup-Bug 변종 F.
         local wiki_body
-        wiki_body=$(awk '
-            /^## Wiki Extractions/ { capture=1; next }
-            capture && /^## / { capture=0 }
-            capture { print }
-        ' "$prev_file" | grep -v '^[[:space:]]*<!--' | grep -v '^[[:space:]]*$' || true)
+        # Unreadable: no verdict (not "no extractions").
+        wiki_body=$(_aib_section_body "$prev_file" "Wiki Extractions") || continue
         if grep -q "## Wiki Extractions" "$prev_file" && [ -z "$wiki_body" ]; then
             local prev_status
             prev_status=$(grep "^\- \*\*Status\*\*:" "$prev_file" | sed 's/.*: //' || true)
             if [ "$prev_status" = "completed" ] || [ "$prev_status" = "interrupted" ]; then
                 local prev_decisions
-                prev_decisions=$( (sed -n '/^## Decisions/,/^## /{/^- /p}' "$prev_file" 2>/dev/null || true) | wc -l | tr -d ' ')
+                prev_decisions=$(_aib_section_body "$prev_file" "Decisions" | grep -c '^- ') || true
                 local prev_logs
                 prev_logs=$(grep -c "^- \[" "$prev_file" 2>/dev/null) || prev_logs=0
                 echo "[AIB] Previous session $(basename "$prev_file" .md) has no Wiki Extractions."
@@ -1502,6 +1501,27 @@ cmd_hook_start() {
             echo "To continue this session, the LLM should read sessions/$(basename "$latest") and update its own session file."
         fi
     fi
+}
+
+# _aib_section_body <file> <name>: the lines of the "## <name>" section of a session
+# file (up to the next "## " header), without HTML comment lines and blank lines.
+# Every session check reads sections through this. It used to be
+# `sed -n '/^## X/,/^## /{/^- /p}'`, which BSD sed (macOS) rejects for the missing
+# `;` before `}`; `2>/dev/null || true` hid the error, so every section read as
+# empty (GROWTH_MISSING always, Blockers never carried over) — tests/test_session_sections.sh.
+# A file it cannot read is a warning and a failure, never an empty section: callers
+# skip the check then instead of judging an empty one. As with the sed range, the
+# header that closes a section never opens one on the same line.
+_aib_section_body() {
+    local file="$1" name="$2"
+    if [ ! -r "$file" ]; then
+        log_warn "cannot read ${file} (section ${name})"
+        return 1
+    fi
+    awk -v header="## ${name}" '
+        /^## / { if (inside) inside = 0; else inside = (index($0, header) == 1); next }
+        inside && $0 !~ /^[[:space:]]*<!--/ && $0 !~ /^[[:space:]]*$/ { print }
+    ' "$file"
 }
 
 # _aib_session_has_records <file>: true if any record section has content (a bullet or
@@ -1579,13 +1599,21 @@ cmd_hook_end() {
         # Growth validation: warn if meaningful work but no growth updates
         local log_count
         log_count=$(grep -c "^- \[" "$ctx_file" 2>/dev/null) || log_count=0
+        # Read each section once, then grep the text (`awk | grep -q` under pipefail can
+        # fail on SIGPIPE). A section it cannot read means no verdict: the checks are
+        # skipped with a warning rather than judged on an empty section.
+        local sections_read=true decisions extractions blocker_content
+        decisions=$(_aib_section_body "$ctx_file" "Decisions") || sections_read=false
+        extractions=$(_aib_section_body "$ctx_file" "Wiki Extractions") || sections_read=false
+        blocker_content=$(_aib_section_body "$ctx_file" "Blockers") || sections_read=false
+        $sections_read || log_warn "Session ${session_id}: could not read its sections — growth and blocker checks skipped."
         local decision_count
-        decision_count=$( (sed -n '/^## Decisions/,/^## /{/^- /p}' "$ctx_file" 2>/dev/null || true) | wc -l | tr -d ' ')
+        decision_count=$(grep -c '^- ' <<<"$decisions") || true
         local has_growth=false
-        if (sed -n '/^## Wiki Extractions/,/^## /{/^- /p}' "$ctx_file" 2>/dev/null || true) | grep -q . 2>/dev/null; then
+        if grep -q '^- ' <<<"$extractions"; then
             has_growth=true
         fi
-        if [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; then
+        if $sections_read && { [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; }; then
             if ! $has_growth; then
                 log_warn "Session ${session_id} had ${log_count} log entries and ${decision_count} decisions but NO growth updates."
                 log_warn "Review: sessions/${session_id}.md"
@@ -1611,18 +1639,16 @@ cmd_hook_end() {
 
         # Check: Wiki Extractions — also accept "(없음" classification as valid
         local has_classification=false
-        if (sed -n '/^## Wiki Extractions/,/^## /{/^(없음/p}' "$ctx_file" 2>/dev/null || true) | grep -q "(없음" 2>/dev/null; then
+        if grep -q '^(없음' <<<"$extractions"; then
             has_classification=true
         fi
-        if [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; then
+        if $sections_read && { [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; }; then
             if ! $has_growth && ! $has_classification; then
                 violations="${violations}GROWTH_MISSING: ${log_count} log + ${decision_count} decisions이나 Wiki Extractions가 비어있음. 분류별 사유라도 기술하세요.\n"
             fi
         fi
 
         # Check: Unresolved blockers (carry-over to next session)
-        local blocker_content
-        blocker_content=$(sed -n '/^## Blockers/,/^## /{/^<!--/d; /^## /d; /^$/d; p}' "$ctx_file" 2>/dev/null || true)
         if [ -n "$blocker_content" ]; then
             violations="${violations}UNRESOLVED_BLOCKERS: 해소되지 않은 블로커 존재. 다음 세션에서 확인하세요.\n"
         fi

@@ -1,0 +1,153 @@
+#!/usr/bin/env bash
+# Regression: the session checks must read the sections of a session file on macOS.
+#
+# Six checks in `hook start`/`hook end` read Decisions, Blockers and Wiki
+# Extractions with `sed -n '/^## X/,/^## /{/^- /p}'`. BSD sed (/usr/bin/sed on
+# macOS) rejects a command list without `;` before `}` ("extra characters at
+# the end of p command"); `2>/dev/null || true` swallowed the error, so every
+# section read as empty since 2026-04-09: GROWTH_MISSING fired even when the
+# session had extractions, decisions counted 0, and unresolved Blockers were
+# never carried over or recorded (wiki aib-growth-check-bsd-sed-bug).
+set -uo pipefail
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+AIB_BIN="${SCRIPT_DIR}/../bin/aib"
+fail() { echo "FAIL: $1"; exit 1; }
+pass() { echo "PASS: $1"; }
+
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+# The bug lives in BSD sed: use it whenever this machine has it at the macOS path.
+mkdir -p "$TMP/sedbin"
+if /usr/bin/sed --version >/dev/null 2>&1; then :; elif [ -x /usr/bin/sed ]; then ln -s /usr/bin/sed "$TMP/sedbin/sed"; fi
+export PATH="$TMP/sedbin:$PATH"
+
+AIB_SOURCE_ONLY=1 source "$AIB_BIN"
+set +e
+
+# A session file as the template leaves it, with the given section bodies.
+write_session() {
+    local file="$1" decisions="$2" blockers="$3" extractions="$4"
+    local logs="${5-$'- [09:01] first → done\n- [09:02] second → done'}" status="${6:-active}"
+    cat > "$file" <<EOF
+<!-- AIB:OWNERSHIP — [RECORD] -->
+# Session: $(basename "$file" .md)
+
+- **Client**: Claude Code
+- **Started**: 2026-12-10 09:00
+- **Ended**: (active)
+- **Status**: ${status}
+- **Task**: fixture task
+- **Continues**: (없음)
+
+## Log
+<!-- Append-only -->
+${logs}
+
+## Decisions
+<!-- 이 세션에서 내린 주요 결정 -->
+${decisions}
+
+## Blockers
+<!-- 해소되지 않은 블로커 -->
+${blockers}
+
+## Retries
+<!-- Format: - [HH:MM] <실패> -->
+
+## Wiki Extractions
+<!-- 세션 중/종료 시 작성 -->
+<!-- 예: (없음 — wiki: 단순 오타 수정 / RULES: 교정·실패 없음 / SOUL: 해당 없음) -->
+${extractions}
+
+## Identity Suggestions
+<!-- SOUL.md 변경 제안 -->
+- not a decision, not a blocker
+EOF
+}
+
+# --- _aib_section_body: one section's lines, no comments or blanks --------
+F="$TMP/s.md"
+write_session "$F" $'- D1\n- D2\n\n- D3' $'- 배포 막힘: 키 없음' '- wiki/topics/x.md — y'
+[ "$(_aib_section_body "$F" "Decisions")" = $'- D1\n- D2\n- D3' ] || fail "Decisions: several items across a blank line"
+[ "$(_aib_section_body "$F" "Blockers")" = "- 배포 막힘: 키 없음" ] || fail "Blockers: stops at the next section"
+[ "$(_aib_section_body "$F" "Wiki Extractions")" = "- wiki/topics/x.md — y" ] || fail "Extractions: guidance comments dropped"
+[ "$(_aib_section_body "$F" "Retries")" = "" ] || fail "a section of comments only is empty"
+[ "$(_aib_section_body "$F" "Nope")" = "" ] || fail "a missing section is empty"
+_aib_section_body "$F" "Nope" >/dev/null || fail "a missing section is not an error"
+[ "$(_aib_section_body "$F" "Identity Suggestions")" = "- not a decision, not a blocker" ] || fail "last section runs to the end of the file"
+printf '## Decisions\n- D1\n## Decisions (continued)\n- D2\n## Blockers\n## Decisions\n- D3\n' > "$TMP/adjacent.md"
+[ "$(_aib_section_body "$TMP/adjacent.md" "Decisions")" = $'- D1\n- D3' ] || fail "a header that closes a section does not open one (as the sed range)"
+write_session "$F" '' '' '(없음 — wiki: 오타 / RULES: 교정 없음 / SOUL: 해당 없음)'
+[ "$(_aib_section_body "$F" "Wiki Extractions")" = "(없음 — wiki: 오타 / RULES: 교정 없음 / SOUL: 해당 없음)" ] || fail "(없음 classification is read"
+WARN="$(_aib_section_body "$TMP/missing.md" "Decisions" 2>&1 >/dev/null)"; rc=$?
+[ "$rc" -ne 0 ] && echo "$WARN" | grep -q "missing.md" || fail "an unreadable file is a visible failure, not an empty section"
+pass "_aib_section_body reads sections with this machine's tools"
+
+# --- hook end: GROWTH_MISSING and UNRESOLVED_BLOCKERS on real sessions ----
+mkdir -p "$TMP/b/sessions"
+cp "$TEMPLATE_DIR/SESSIONS.md" "$TMP/b/SESSIONS.md"
+touch "$TMP/b/agent.yaml"
+cd "$TMP/b" || fail "cd"
+HOLDER_PID=$$
+
+# Runs one Claude session whose sections are given; prints its violations file.
+end_session() {
+    AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude >/dev/null 2>&1 || return 1
+    local sid; sid="$(cat sessions/.active)" || return 1
+    write_session "sessions/${sid}.md" "$@"
+    AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook end claude >/dev/null 2>"$TMP/end.err" || return 1
+    # The checks ran to the end: the summary is written after them.
+    grep -q '^## Summary (auto-generated)' "sessions/${sid}.md" || return 1
+    echo "$sid"
+}
+violations() { cat "sessions/$1.violations" 2>/dev/null; }
+
+SID=$(end_session '- 결정' '' '- wiki/topics/x.md — 사실') || fail "hook end did not finish"
+violations "$SID" | grep -q GROWTH_MISSING && fail "extractions recorded, yet GROWTH_MISSING"
+grep -q "NO growth updates" "$TMP/end.err" && fail "extractions recorded, yet 'NO growth updates' warning"
+SID=$(end_session '' '' '(없음 — wiki: 오타 / RULES: 교정 없음 / SOUL: 해당 없음)') || fail "hook end did not finish"
+violations "$SID" | grep -q GROWTH_MISSING && fail "(없음 classification, yet GROWTH_MISSING"
+SID=$(end_session '- 결정 하나' '' '') || fail "hook end did not finish"
+violations "$SID" | grep -q "GROWTH_MISSING: 2 log + 1 decisions" || fail "empty extractions must report 2 log + 1 decisions: $(violations "$SID")"
+SID=$(end_session '- 결정 하나' '' '' '- [09:01] only one') || fail "hook end did not finish"
+violations "$SID" | grep -q "GROWTH_MISSING: 1 log + 1 decisions" || fail "a decision alone needs extractions: $(violations "$SID")"
+# A long section: the first bullet counts even with much after it (no SIGPIPE verdict).
+BIG="- wiki/topics/x.md — 사실"$'\n'"$(awk 'BEGIN { for (i = 0; i < 20000; i++) printf "  detail line %d of a long extraction note\n", i }')"
+SID=$(end_session '- 결정' '' "$BIG") || fail "hook end did not finish"
+violations "$SID" | grep -q GROWTH_MISSING && fail "a long Wiki Extractions section was read as empty"
+pass "hook end: extractions and classifications count, decisions are counted"
+
+SID=$(end_session '' '- 배포 막힘: 키 없음' '- wiki/topics/x.md — 사실') || fail "hook end did not finish"
+violations "$SID" | grep -q UNRESOLVED_BLOCKERS || fail "a session with a blocker must record UNRESOLVED_BLOCKERS"
+SID=$(end_session '' '' '- wiki/topics/x.md — 사실') || fail "hook end did not finish"
+violations "$SID" | grep -q UNRESOLVED_BLOCKERS && fail "no blocker, yet UNRESOLVED_BLOCKERS"
+pass "hook end: unresolved blockers are recorded"
+
+# --- hook start: the latest previous session's blockers are carried over ---
+SID=$(end_session '' '- 배포 막힘: 키 없음' '- wiki/topics/x.md — 사실') || fail "hook end did not finish"
+touch -t 200001010000 sessions/*.md; touch "sessions/${SID}.md"
+OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fail "hook start failed"
+echo "$OUT" | grep -q "\[AIB BLOCKER\] Previous session ${SID} has unresolved blockers" || fail "blockers not carried over: $OUT"
+echo "$OUT" | grep -q -- "- 배포 막힘: 키 없음" || fail "carried-over blocker text missing"
+pass "hook start: the previous session's blockers are shown"
+
+# --- hook start: a finished session without extractions shows its decision count ---
+rm -f sessions/*.md sessions/*.violations sessions/*.violations.delivered sessions/.active
+write_session "sessions/claude-20000101-000000-aaaaaaaa.md" $'- D1\n- D2' '' '' '' completed
+OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fail "hook start failed"
+echo "$OUT" | grep -q "It had 0 log entries and 2 decisions" || fail "previous session's decisions not counted: $OUT"
+pass "hook start: a finished session's decisions are counted"
+
+# --- an unreadable section is no verdict, not an empty one ---
+SID="$(cat sessions/.active)"
+write_session "sessions/${SID}.md" '- 결정' '- 막힘' ''
+chmod 000 "sessions/${SID}.md"
+if [ -r "sessions/${SID}.md" ]; then
+    echo "SKIP: running as a user who can read mode-000 files"
+else
+    # Status/summary writes fail on the unreadable file too; only the verdicts matter here.
+    AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook end claude >/dev/null 2>"$TMP/end.err"
+    chmod 644 "sessions/${SID}.md"
+    grep -q "could not read its sections" "$TMP/end.err" || grep -q "cannot read" "$TMP/end.err" || fail "unreadable session not reported: $(cat "$TMP/end.err")"
+    violations "$SID" | grep -q "GROWTH_MISSING\|UNRESOLVED_BLOCKERS" && fail "an unreadable session was judged: $(violations "$SID")"
+    pass "hook end: an unreadable session is reported, not judged"
+fi
