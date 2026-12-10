@@ -153,3 +153,33 @@ chmod 644 wiki/Index.md
 grep -q "UNREADABLE" "$TMP/lint.err" || fail "unreadable Index is reported: $(cat "$TMP/lint.err")"
 grep -q "no issues found" "$TMP/lint.err" && fail "unreadable Index is not 'no issues'"
 pass "wiki lint: an unreadable Index is an issue"
+
+
+# --- second re-review (Codex gpt-6-astra, 2026-12-10, cut short by the usage limit) ---
+cat > RULES.md <<'EOF2'
+# Rules
+-   ```md
+- hidden 1
+    ```
+- [2026-02-01] real A
+- `<!--` 문법은 유지한다
+- ```code``` 문법
+text <!-- first --> <!-- second
+- hidden 2
+--> <!-- third
+- hidden 3
+-->
+- [2026-02-02] real B
+EOF2
+got=$(AIB_SOURCE_ONLY=1 bash -c 'source "$1"; _md_bullets RULES.md | cut -f3' _ "$AIB_BIN" | tr '\n' '|')
+[ "$got" = '- [2026-02-01] real A|- `<!--` 문법은 유지한다|- ```code``` 문법|- [2026-02-02] real B|' ] || fail "second-round fences and comments: $got"
+pass "context budget: wide list fences, code spans and several comments on a line"
+
+# wiki lint counts every missing topic in its summary (the loop ran in a subshell).
+mkdir -p wiki/topics
+printf '# Index\n' > wiki/Index.md
+base=$("$AIB_BIN" wiki lint 2>&1 >/dev/null | sed -n 's/.*Wiki lint: \([0-9]*\) issue.*/\1/p')
+printf '# Index\n- [a](topics/missing-one.md)\n- [b](topics/missing-two.md)\n' > wiki/Index.md
+now=$("$AIB_BIN" wiki lint 2>&1 >/dev/null | sed -n 's/.*Wiki lint: \([0-9]*\) issue.*/\1/p')
+[ "$now" = "$(( ${base:-0} + 2 ))" ] || fail "two missing topics are two issues: ${base:-0} -> ${now:-0}"
+pass "wiki lint: missing topics are counted in the summary"

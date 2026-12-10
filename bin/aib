@@ -48,10 +48,20 @@ fi
 # Markdown state shared by the readers of session headers, ## Log and RULES.md bullets:
 # md_skip() is 1 for a line inside or delimiting a fenced block (``` or ~~~, closed only
 # by the same character at least as long) or an HTML comment, else 0. A list item may
-# open either ("- ```sh", "- <!--"); a comment opened after content ("<div><!--") hides
-# the lines after it. Inside a comment fences mean nothing, and inside a fence comments.
+# open either ("-   ```sh", "- <!--"); a backtick run followed by another backtick on
+# its line is inline code, not a fence. A comment left open after other text
+# ("<div><!--", "<!-- a --> <!-- b") hides the lines after it; "<!--" inside inline
+# code opens nothing. Inside a comment fences mean nothing, and inside a fence comments.
 _AIB_MD_AWK='
-function md_skip(   s, t, c) {
+function md_open(str,   i, j) {
+    for (;;) {
+        i = index(str, "<!--"); if (!i) return 0
+        str = substr(str, i + 4)
+        j = index(str, "-->"); if (!j) return 1
+        str = substr(str, j + 3)
+    }
+}
+function md_skip(   s, t, c, u, i) {
     s = $0; sub(/^[ \t]+/, "", s)
     if (md_fence != "") {
         t = s; sub(/[ \t]+$/, "", t)
@@ -59,12 +69,14 @@ function md_skip(   s, t, c) {
         if (t ~ /^(`+|~+)$/ && substr(t, 1, 1) == c && length(t) >= length(md_fence)) md_fence = ""
         return 1
     }
-    if (md_comment) { if (index($0, "-->")) md_comment = 0; return 1 }
-    t = s; sub(/^- /, "", t)
-    if (match(t, /^(````*|~~~~*)/)) { md_fence = substr(t, 1, RLENGTH); return 1 }
-    if (index(t, "<!--") == 1) { if (!index(substr(t, 5), "-->")) md_comment = 1; return 1 }
-    c = index($0, "<!--")
-    if (c > 0 && !index(substr($0, c + 4), "-->")) md_comment = 1
+    if (md_comment) { i = index($0, "-->"); if (i) md_comment = md_open(substr($0, i + 3)); return 1 }
+    t = s; sub(/^[-*+][ \t]+/, "", t)
+    if (match(t, /^(````*|~~~~*)/) && !(substr(t, 1, 1) == "`" && index(substr(t, RLENGTH + 1), "`"))) {
+        md_fence = substr(t, 1, RLENGTH); return 1
+    }
+    if (index(t, "<!--") == 1) { md_comment = md_open(t); return 1 }
+    u = $0; gsub(/`[^`]*`/, "", u)
+    if (md_open(u)) md_comment = 1
     return 0
 }
 '
@@ -2104,13 +2116,14 @@ cmd_wiki_lint() {
             echo -e "  ${RED}[UNREADABLE]${NC} wiki/Index.md (grep exit ${rc})" >&2
             issues=$((issues + 1))
         fi
-        printf '%s\n' "$refs" | sort -u | while read -r ref; do
+        # A here-string, not a pipe: the count below must survive the loop.
+        while read -r ref; do
             [ -n "$ref" ] || continue
             if [ ! -f "wiki/${ref}" ]; then
                 echo -e "  ${RED}[MISSING]${NC} Index.md → ${ref} (file not found)" >&2
                 issues=$((issues + 1))
             fi
-        done
+        done <<<"$(printf '%s\n' "$refs" | sort -u)"
 
         # Files on disk but not in Index
         for f in wiki/topics/*.md; do

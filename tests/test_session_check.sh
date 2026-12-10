@@ -110,6 +110,7 @@ def add(section, lines):
     box["t"] = box["t"][:i] + lines + "\n" + box["t"][i:]
 c = "<!-- 예: (없음 — wiki: 단순 오타 수정 / RULES: 교정·실패 없음 / SOUL: 해당 없음) -->\n"
 sub(c, c + "(없음 — fixture)\n")
+def norecords(): sub("(없음 — fixture)\n", "")
 exec(code)
 open(path, "w").write(box["t"])
 PY
@@ -169,12 +170,16 @@ pass "hook end: Log entries are bullets of ## Log outside code blocks"
 
 # A commented-out Task in the header is not the Task: the real one is read, and the
 # session (no Log, no records) is not deleted as empty.
-SID=$(end_py 'sub("- **Task**: (pending)\n", "<!--\n- **Task**: (pending)\n-->\n- **Task**: 조사 완료\n")') || fail "end_py (commented Task)"
+# Control: with no Task, no Log and no records, hook end does delete — so the cases
+# below test the parsing, not the records guard.
+SID=$(end_py 'norecords()') || fail "end_py (empty control)"
+[ -f "sessions/${SID}.md" ] && fail "control: an empty session (no records) should be deleted"
+SID=$(end_py 'norecords(); sub("- **Task**: (pending)\n", "<!--\n- **Task**: (pending)\n-->\n- **Task**: 조사 완료\n")') || fail "end_py (commented Task)"
 [ -f "sessions/${SID}.md" ] || fail "a session whose real Task is set was deleted (commented Task above it)"
 grep -q TASK_PENDING "sessions/${SID}.violations" 2>/dev/null && fail "the commented Task was read as the Task"
 SID=$(end_py 'task("조사 완료"); sub("- **Check**: (pending)\n", "- **Check**: (pending)\n<!-- - **Check**: 예시 → 통과 -->\n"); add("Log", "- [09:01] 작업 → 완료")') || fail "end_py (commented Check)"
 missing "$SID" || fail "a commented-out Check result is not the result"
-SID=$(end_py 'sub("- **Task**: (pending)\n", "- **Task**: (pending)\n- **Task**: 조사 완료\n")') || fail "end_py (two Task lines)"
+SID=$(end_py 'norecords(); sub("- **Task**: (pending)\n", "- **Task**: (pending)\n- **Task**: 조사 완료\n")') || fail "end_py (two Task lines)"
 [ -f "sessions/${SID}.md" ] || fail "a session with two Task lines (ambiguous) was deleted as empty"
 pass "hook end: comments in the header are not fields; a repeated field is ambiguous, never pending"
 
@@ -190,3 +195,17 @@ printf '# Session\n\n- **Status**: completed\n- **Task:** (pending)\n\n## Log\n\
 "$AIB_BIN" sessions clean >/dev/null 2>&1 || fail "sessions clean exit (empty)"
 [ -f "$f" ] && fail "sessions clean still removes a truly empty session"
 pass "sessions clean: a session with records is kept; a truly empty one is removed"
+
+
+# --- second re-review (Codex gpt-6-astra, 2026-12-10, cut short by the usage limit) ---
+# A list item may open a fence with more than one space; "<!--" inside inline code
+# opens nothing; inline triple backticks are not a fence.
+hdr() { ( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; _aib_header_field "$1" "$2" ); }
+printf -- '- **Status**: completed\n-   ```md\n    - **Task**: (pending)\n    ```\n- **Task**: 조사 완료\n## Log\n' > "$TMP/wide.md"
+[ "$(hdr "$TMP/wide.md" Task)" = "조사 완료" ] || fail "a pending Task inside a wide list fence: $(hdr "$TMP/wide.md" Task)"
+printf -- '- **Task**: 조사\n- **Done**: `<!--` 구문 설명\n- **Check**: 테스트 → 통과\n## Log\n' > "$TMP/span.md"
+[ "$(hdr "$TMP/span.md" Check)" = "테스트 → 통과" ] || fail "<!-- in inline code hid the Check"
+printf -- '- **Task**: 조사\n## Log\n- ```code``` 예시\n- [09:01] 실제 작업\n' > "$TMP/ticks.md"
+n=$( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; _aib_log_entries "$TMP/ticks.md" )
+[ "$n" = 1 ] || fail "inline triple backticks opened a fence in the Log: $n"
+pass "header and Log: wide list fences, <!-- in inline code, inline triple backticks"
