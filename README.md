@@ -18,15 +18,17 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 > 4. **프로젝트별 하네스를 쉽게 관리하고 싶다.**
 >    주제마다 다른 규칙과 컨텍스트를, 섞이지 않게 **독립된 단위로** 다루기를.
 
-### 세 줄의 명제로 수렴했습니다
+### 네 줄의 명제로 수렴했습니다
 
 > 🔀 **쓰는 모델이 바뀌어도, 맥락은 이어져야 한다.**
 >
 > 📓 **지나간 세션은 흘려보내지 않고, 실록으로 남겨야 한다.**
 >
 > 📚 **지식은 에이전트를 넘나들되, 배럭 단위로 독립된다.**
+>
+> 🎯 **만든 양이 아니라, 확인한 양이 남아야 한다.**
 
-### 네 가지 선행 아이디어 위에 세웠습니다
+### 다섯 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
@@ -34,6 +36,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **📖 LLM-Wiki** | [Karpathy](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f) | 세션에서 발견한 지식을 토픽별로 추출하여 장기 기억으로 축적 |
 | **🧬 GitAgent** | [open-gitagent](https://github.com/open-gitagent/gitagent) | 에이전트의 정체성(`SOUL.md`)과 행동 규칙(`RULES.md`)을 표준화된 파일로 관리 |
 | **🧩 HyperHarness** | [Tan et al., 2026](https://arxiv.org/abs/2611.29062) | 기억을 고르고 넘기는 바깥 층이 결과와 토큰을 좌우한다는 관점 — 생성 코드 대신 리뷰 가능한 데이터와 사람의 선택으로 바꿔 적용 ([설계 노트](#설계-노트-hyperharness를-읽고-우리-식으로-바꾼-것)) |
+| **🎯 Validated Production** | [Addy Osmani, 2026](https://x.com/addyosmani/article/2128026328871952420) | 에이전트가 빨라지면 병목은 만들기가 아니라 확인·출시 결정·버리기로 옮겨 간다 — 세션마다 끝의 정의와 확인 결과를 남기고, 규칙에는 상한을 두고 은퇴시킨다 ([설계 노트](#설계-노트-osmani-에세이를-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -50,7 +53,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 |---|---|
 | 📝 **세션 기록** | `sessions/` — 영구 보존되는 실록 |
 | 📚 **장기 지식** | `wiki/` — 토픽별 선택 로딩 |
-| ⚖️ **학습된 규칙** | `RULES.md` — 실수에서 자동 축적 |
+| ⚖️ **학습된 규칙** | `RULES.md` — 실수에서 자동 축적, 상한을 넘으면 오래된 것부터 은퇴 |
 | 🧬 **에이전트 정체성** | `SOUL.md` — 사용자가 정의 |
 
 DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트의 장기 기억**입니다.
@@ -62,7 +65,8 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 | 기능 | 설명 |
 |------|------|
 | 🔄 **Cross-CLI Handoff** | Claude/Codex가 같은 배럭을 공유. 이어받을 때 이전 세션 요약과 **같은 배럭의 관련 근거**(다른 시점의 결정·실패·반례)를 골라 넘김 (`aib handoff`, v1.7) |
-| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7) |
+| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7). RULES.md 상한(기본 32KB)을 넘으면 검토가 가장 오래된 규칙부터 은퇴 후보로 보여 줌 (v1.8) |
+| ✅ **Done·Check** | 세션마다 끝의 정의(Done)와 확인 방법·결과(Check)를 두 줄로 — 결과가 없으면 `CHECK_MISSING` 경고(차단 안 함). 결과는 자기 신고라 증거 요지를 함께 적음 (v1.8) |
 | 🎣 **Hook 기반 자동화** | LLM이 프로토콜을 잊어도 시스템은 정상 동작. 세션 등록/정리/요약 전부 자동 |
 | 🧪 **불변식 강제** | 세션 종료 시 위반 자동 감지 → 다음 세션에 remediation 주입 |
 | 📖 **Karpathy LLM-Wiki** | Index만 로딩, 필요한 토픽만 선택 로드 — 토큰 경제성 |
@@ -154,7 +158,8 @@ your-barrack/
 ├── GEMINI.md        ← Gemini CLI용
 ├── AGENTS.md        ← Codex CLI용
 ├── SOUL.md          ← 에이전트 정체성             [USER-OWNED]
-├── RULES.md         ← 행동 규칙                   [AUTO-GROW]
+├── RULES.md         ← 행동 규칙 (상한 기본 32KB)   [AUTO-GROW]
+├── RULES.archive.md ← 은퇴한 규칙 원문·사유 (선택, 매 세션 읽지 않음)
 ├── GROWTH.md        ← 성장 트리거                 [USER-OWNED]
 ├── agent.yaml       ← 배럭 메타데이터 (GitAgent 호환)
 ├── SESSIONS.md      ← 활성 세션 인덱스            [SYSTEM, gitignored]
@@ -197,6 +202,7 @@ your-barrack/
   ├─ .violations 주입 (remediation) ★                 │   • TASK_PENDING?
   └─ stdout → LLM 컨텍스트 주입                       │   • GROWTH_MISSING?
                                                      │   • UNRESOLVED_BLOCKERS?
+                                                     │   • CHECK_MISSING?
                                                      └─ 위반 → .violations 파일 ★
 
                                      ★ 다음 SessionStart에서 LLM에 자동 주입
@@ -212,6 +218,7 @@ your-barrack/
 
 1. **세션 종료 시 위반을 스크립트로 자동 감지**
    - `TASK_PENDING` — Task 필드가 업데이트 안 됨
+   - `CHECK_MISSING` — Check 줄에 `→ 통과|실패|생략: 사유|미실시` 결과가 없음 (v1.8, 경고만. 세션 ID 날짜가 `AIB_CHECK_SINCE`(기본 20261211) 이후이고 Task와 Log가 있는 세션)
    - `GROWTH_MISSING` — 의미있는 작업이 있으나 지식 추출이 비어있음
    - `UNRESOLVED_BLOCKERS` — 해소 안 된 블로커
    - macOS에서는 1.7.2 전까지 이 검사들이 BSD sed 오류로 섹션을 늘 비어 있다고 읽었습니다(`GROWTH_MISSING`이 거의 매번 뜨고, Blockers 이월은 한 번도 되지 않음). 1.7.2부터 섹션을 awk로 읽고, 읽지 못한 섹션은 판정하지 않고 경고합니다.
@@ -463,7 +470,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib init [path]` | 배럭 초기화 + hook 자동 설정 |
 | `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작 |
 | `aib status` | 활성 세션 + wiki 통계 |
-| `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`) |
+| `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
 | `aib sessions clean [--dry-run]` | 빈 세션 파일 정리 |
 | `aib sessions gc [--dry-run]` | 죽은 liveness sidecar + stuck-active 세션 파일 수거 (변종 B/G, v1.3.2) |
 | `aib sessions verify [--quiet]` | 봉인 이후 바뀐 종료 세션 파일 보고 (exit 0 정상 / 1 변경·삭제 / 2 검증 불가) |
@@ -473,8 +480,8 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
-| `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용) |
-| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7) |
+| `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
+| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
@@ -584,7 +591,7 @@ CommandCenter 1.x(xterm.js) 내장 터미널에서 보고된 문제입니다. Co
 
 Wiki도 마찬가지. Index만 항상 로드하고 토픽은 on-demand. **세션 시작 토큰 풋프린트를 최소화하는 것**이 설계 원칙입니다.
 
-다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다.
+다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다. RULES.md가 상한을 넘으면 새 규칙 하나를 넣을 때 은퇴할 규칙 하나를 함께 검토합니다. 은퇴는 사람이 하고, 원문은 `RULES.archive.md`로 옮겨 사유를 한 줄 붙입니다. 다시 본 규칙에는 `(검토 YYYY-MM-DD)`를 달아 순서를 뒤로 보냅니다. 자동 기한(예: 90일)은 두지 않습니다.
 
 ### 3. 특정 CLI에 묶이지 않는다
 
@@ -597,6 +604,36 @@ Claude/Gemini/Codex가 **동일한 파일 포맷**(`sessions/{id}.md`, `wiki/`, 
 ### 5. 발견 즉시 기록, 종료 시 감사
 
 `GROWTH.md`의 Decision Table에 따라 에이전트는 **종료 시가 아니라 발견 즉시** wiki/RULES를 갱신합니다. 세션 종료는 **저장 시점이 아니라 감사(audit) 시점**입니다.
+
+### 6. 만드는 것보다 확인하고 버리는 것이 병목이다
+
+에이전트가 빨라질수록 병목은 코드를 쓰는 데서 **옳은지 확인하고, 낼지 정하고, 안 쓰는 것을 버리는 데**로 옮겨 갑니다. 그래서 aib는 만든 양이 아니라 **확인한 양**을 남깁니다. 이 관점은 Addy Osmani의 에세이 ["Your Ambition is your Agent's Bottleneck"](https://x.com/addyosmani/article/2128026328871952420)에서 왔고, 무엇을 가져오고 무엇을 바꿨는지는 아래 [설계 노트](#설계-노트-osmani-에세이를-읽고-우리-식으로-바꾼-것)에 있습니다.
+
+- 세션은 시작할 때 **끝의 정의(Done)와 확인 방법(Check)**을 적고, 끝낼 때 결과(`통과|실패|생략: 사유|미실시`)를 남깁니다. 결과가 없으면 `CHECK_MISSING`으로 알리지만 막지는 않습니다. 정직하게 쓴 `미실시`는 경고가 아닙니다.
+- 규칙도 쌓아 둔 재고입니다. `RULES.md`에는 상한을 두고, 넘으면 새 규칙 하나에 은퇴할 규칙 하나를 함께 봅니다. 남기려면 남길 이유가 있어야 합니다.
+- 실험 기능은 만들기 전에 유지 기준과 판정일을 적고, 기본값은 제거입니다(연장은 한 번만).
+
+### 설계 노트: Osmani 에세이를 읽고 우리 식으로 바꾼 것
+
+Addy Osmani의 에세이 ["Your Ambition is your Agent's Bottleneck"](https://x.com/addyosmani/article/2128026328871952420)(2026-12-02, X 아티클)는 에이전트에게 10~100배 큰 일을 맡기면 병목이 만들기에서 **검증·출시 결정·버리기**로 옮겨 간다고 말합니다. 목표는 결과물을 열 배 만드는 것이 아니라 *확인된* 결과물을 열 배 만드는 것이라는 주장입니다. aib가 하는 일 — 에이전트의 작업을 기록하고 점검하는 것 — 과 바로 겹쳐서, 배럭과 CommandCenter의 실제 기록에 비춰 봤습니다.
+
+비춰 보니 빈 곳이 셋 있었습니다.
+
+- **끝을 적는 칸이 없었습니다.** 세션 양식에는 Task만 있고, 무엇이 되면 끝인지·어떻게 확인했는지는 Log 어딘가에 흩어져 있었습니다.
+- **규칙은 쌓이기만 했습니다.** 한 배럭의 `RULES.md`가 규칙 53개·약 40KB까지 자랐고(10월 한 달에만 21개 추가) 재검토 기한은 없었습니다. 매 세션 작업 전에 읽는 파일이라 그대로 시작 비용이 됩니다.
+- **점검이 돈다고 믿었지만 돌지 않았습니다.** macOS에서는 세션 종료 점검이 BSD sed 오류로 섹션을 늘 비어 있다고 읽고 있었습니다(1.7.2에서 고침).
+
+그대로 들이지 않은 것도 있습니다. 에세이의 첫 신호인 revert 비율은 되돌리기 대신 다음 패치로 고치는 이 프로젝트들에선 거의 0이라, "출시 직후 패치율"(같은 버전 줄에서 곧바로 다음 패치가 나왔나)로 바꿔 재되 **점수가 아니라 점검을 보강할 계기**로만 씁니다. 백로그·A/B 퍼널 같은 제품 조직의 처방은 개인·소규모 도구에는 해당이 적어 뺐습니다.
+
+| Osmani | aib |
+|---|---|
+| 큰 목표 + 경계 + **끝의 정의와 점검 방법**, 단계는 지시하지 않음 | 세션 파일의 **Done·Check** 두 줄. 결과가 없으면 `CHECK_MISSING` 경고(차단 안 함) |
+| 만들고 내지 않은 것은 **재고** | 규칙도 재고: `RULES.md` **상한**(기본 32KB). 은퇴는 사람이 `RULES.archive.md`로 옮기고 사유 한 줄 — 기한이 지났다고 자동으로 지우지 않음 |
+| 실험 기능은 **유지 기준과 제거 날짜**를 먼저, 기본은 제거 | CommandCenter의 [실험 등록부](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md): 판정일에 사람이 제거·유지·연장(한 번만) |
+| 검증은 건너뛰지 않는다 | 비자명한 커밋마다 다른 모델(Codex)의 리뷰, 릴리스 노트에 "리뷰된 커밋 N/M"과 생략 사유 |
+| `IMPOSSIBLE.md` — 못 한 과제를 새 모델마다 다시 시도 | 한 배럭에서 손으로 시험 중. 재시도 3건 뒤 표준 파일로 넣을지 판정 |
+
+Check 결과는 에이전트의 자기 신고입니다. 틀린 "통과"는 이 검사로 잡히지 않으므로 증거 요지를 함께 적고, 통과만 이어지면 그 자체를 살펴볼 이유로 봅니다. 효과는 에세이의 수치가 아니라 실험 등록부의 판정일에 이 기록들로 따로 확인합니다.
 
 ---
 
