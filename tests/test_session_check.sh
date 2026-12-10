@@ -85,3 +85,59 @@ export AIB_CHECK_SINCE=29991231
 SID=$(end_with '기능 추가' none "$ONE") || fail "hook end did not finish (old session)"
 missing "$SID" && fail "a session started before AIB_CHECK_SINCE does not warn"
 pass "hook end: no warning for a recorded result, pending Task, no Log, or an older session"
+
+# --- review fixes (Codex gpt-6-astra, 2026-12-10) ----------------------------------
+# end_py <python using task/check/add>: start a session, edit its file, end it, print its ID.
+end_py() {
+    local sid file
+    AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude >/dev/null 2>&1 || return 1
+    sid="$(cat sessions/.active)" || return 1
+    file="sessions/${sid}.md"
+    python3 - "$file" "$1" <<'PY' || return 1
+import sys
+path, code = sys.argv[1:]
+box = {"t": open(path).read()}
+def sub(a, b):
+    assert a in box["t"], a
+    box["t"] = box["t"].replace(a, b, 1)
+def task(s): sub("- **Task**: (pending)", "- **Task**: " + s)
+def check(line): sub("- **Check**: (pending)\n", line + "\n" if line else "")
+def add(section, lines):
+    hdr = "## " + section + "\n"
+    i = box["t"].index(hdr) + len(hdr)
+    while box["t"].startswith("<!--", i):
+        i = box["t"].index("\n", i) + 1
+    box["t"] = box["t"][:i] + lines + "\n" + box["t"][i:]
+c = "<!-- 예: (없음 — wiki: 단순 오타 수정 / RULES: 교정·실패 없음 / SOUL: 해당 없음) -->\n"
+sub(c, c + "(없음 — fixture)\n")
+exec(code)
+open(path, "w").write(box["t"])
+PY
+    AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook end claude >/dev/null 2>"$TMP/end.err" || return 1
+    echo "$sid"
+}
+export AIB_CHECK_SINCE=20000101
+SID=$(end_py 'task("기능 추가"); check(""); add("Log", "- [09:01] 작업 → 완료\n```\n- **Check**: 예시 → 통과\n```")') || fail "end_py (example in Log)"
+missing "$SID" || fail "a Check example in the Log is not the session's Check"
+SID=$(end_py 'task("기능 추가"); check("- **Check:** tests/run.sh → 통과 (ALL PASS)"); add("Log", "- [09:01] 작업 → 완료")') || fail "end_py (colon inside bold)"
+missing "$SID" && fail "'- **Check:** … → 통과' is a result"
+SID=$(end_py 'task("기능 추가"); add("Retries", "- [09:01] 실패 → 원인: x → 수정: y → 결과: 성공")') || fail "end_py (retries only)"
+missing "$SID" && fail "Retries are not Log entries: no Log, no warning"
+SID=$(end_py 'task("버그 수정: (pending)"); add("Log", "- [09:01] 작업 → 완료")') || fail "end_py (colon in Task)"
+missing "$SID" || fail "a Task with a colon is still a Task (its Check has no result)"
+grep -q TASK_PENDING "sessions/${SID}.violations" && fail "'버그 수정: (pending)' is not a pending Task"
+pass "hook end: Check and Task are read from the header; Log entries from ## Log"
+
+TODAY=$(date +%Y%m%d)
+for bad in 2026-12-11 abc -1 99999999999999999999 20261340; do
+    export AIB_CHECK_SINCE="$bad"
+    SID=$(end_py 'task("기능 추가"); add("Log", "- [09:01] 작업 → 완료")') || fail "end_py (AIB_CHECK_SINCE=$bad)"
+    grep -q "AIB_CHECK_SINCE" "$TMP/end.err" || fail "an invalid AIB_CHECK_SINCE=$bad is reported: $(cat "$TMP/end.err")"
+    if [ "$TODAY" -ge 20261211 ]; then
+        missing "$SID" || fail "invalid AIB_CHECK_SINCE=$bad falls back to the default (applies today)"
+    else
+        missing "$SID" && fail "invalid AIB_CHECK_SINCE=$bad falls back to the default (not yet today)"
+    fi
+done
+unset AIB_CHECK_SINCE
+pass "hook end: an invalid AIB_CHECK_SINCE warns and falls back to the default"

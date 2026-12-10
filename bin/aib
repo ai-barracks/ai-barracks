@@ -1508,16 +1508,47 @@ cmd_hook_start() {
 # 1.8.0; override with AIB_CHECK_SINCE=YYYYMMDD) should end with a Check result.
 _AIB_CHECK_SINCE_DEFAULT="20261211"
 
-# _aib_check_missing <file> <session_id> <task> <log_count>: true when the Done·Check
-# protocol applies (ID date >= AIB_CHECK_SINCE, a Task, at least one Log entry) and
-# the Check line has no result after "→". Any result counts — 미실시 honestly written
-# is not a warning. The result is the agent's own report: a wrong "통과" passes here.
+# _aib_header_field <file> <name>: the value of "- **<name>**:" (or "- **<name>:**") in
+# the session header — the lines before the first "## " — with surrounding space
+# trimmed. Non-zero when the header has no such line. The same text further down
+# (an example in the Log, a code block) is not the field.
+_aib_header_field() {
+    local value
+    value=$(awk -v n="$2" '
+        /^## / { exit }
+        {   s = $0; sub(/^[ \t]+/, "", s)
+            p1 = "- **" n "**:"; p2 = "- **" n ":**"
+            if (index(s, p1) == 1) { print substr(s, length(p1) + 1); found = 1; exit }
+            if (index(s, p2) == 1) { print substr(s, length(p2) + 1); found = 1; exit } }
+        END { exit (found ? 0 : 1) }' "$1" 2>/dev/null) || return 1
+    value="${value#"${value%%[![:space:]]*}"}"
+    value="${value%"${value##*[![:space:]]}"}"
+    printf '%s\n' "$value"
+}
+
+# _aib_check_since: AIB_CHECK_SINCE when it is a real YYYYMMDD date, else the default
+# (an invalid value is reported, never silently turning the check off or on).
+_aib_check_since() {
+    local v="${AIB_CHECK_SINCE:-}"
+    [ -z "$v" ] && { echo "$_AIB_CHECK_SINCE_DEFAULT"; return 0; }
+    if [[ "$v" =~ ^(19|20|21)[0-9]{2}(0[1-9]|1[0-2])(0[1-9]|[12][0-9]|3[01])$ ]]; then
+        echo "$v"; return 0
+    fi
+    log_warn "AIB_CHECK_SINCE='${v}' is not a YYYYMMDD date — using ${_AIB_CHECK_SINCE_DEFAULT}"
+    echo "$_AIB_CHECK_SINCE_DEFAULT"
+}
+
+# _aib_check_missing <file> <session_id> <task> <log_entries>: true when the Done·Check
+# protocol applies (ID date >= AIB_CHECK_SINCE, a Task, at least one entry in ## Log)
+# and the header's Check has no result after "→". Any result counts — 미실시 honestly
+# written is not a warning. The result is the agent's own report: a wrong "통과" passes.
 _aib_check_missing() {
-    local file="$1" sid="$2" task="$3" logs="$4" since="${AIB_CHECK_SINCE:-$_AIB_CHECK_SINCE_DEFAULT}" check result
+    local file="$1" sid="$2" task="$3" logs="$4" since check result
     [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] || return 1
-    [ "${BASH_REMATCH[1]}" -ge "$since" ] 2>/dev/null || return 1
+    since=$(_aib_check_since)
+    [ "${BASH_REMATCH[1]}" -ge "$since" ] || return 1
     [ -n "$task" ] && [ "$task" != "(pending)" ] && [ "$logs" -ge 1 ] 2>/dev/null || return 1
-    check=$(grep -m1 '^- \*\*Check\*\*:' "$file" 2>/dev/null) || return 0
+    check=$(_aib_header_field "$file" Check) || return 0
     [[ "$check" == *"→"* ]] || return 0
     # The result is what follows the last "→" (the method may contain one too);
     # the template's "(pending)" there is not a result.
@@ -1652,7 +1683,7 @@ cmd_hook_end() {
 
         # Check: Task still "(pending)"
         local task_field
-        task_field=$(grep "^\- \*\*Task\*\*:" "$ctx_file" | sed 's/.*: //' || true)
+        task_field=$(_aib_header_field "$ctx_file" Task) || task_field=""
         if [ "$task_field" = "(pending)" ]; then
             # Empty session (no task, no log, no other records) → auto-delete
             if [ "$log_count" -eq 0 ] && ! _aib_session_has_records "$ctx_file"; then
@@ -1663,8 +1694,13 @@ cmd_hook_end() {
             violations="${violations}TASK_PENDING: Task 필드가 업데이트되지 않음. 첫 사용자 메시지 후 반드시 Task를 설정하세요.\n"
         fi
 
-        # Check: Done·Check result (1.8.0, warn only)
-        if _aib_check_missing "$ctx_file" "$session_id" "$task_field" "$log_count"; then
+        # Check: Done·Check result (1.8.0, warn only). Log entries are counted in ## Log
+        # only (Retries and dated Decisions are not Log); an unreadable Log is no verdict.
+        local log_body log_entries=0
+        if log_body=$(_aib_section_body "$ctx_file" "Log"); then
+            log_entries=$(grep -c '^- \[' <<<"$log_body") || log_entries=0
+        fi
+        if _aib_check_missing "$ctx_file" "$session_id" "$task_field" "$log_entries"; then
             violations="${violations}CHECK_MISSING: Check 결과가 없음(경고만). 끝낼 때 '- **Check**: <방법> → 통과|실패|생략: 사유|미실시 (<증거 요지>)'로 적으세요.\n"
         fi
 
@@ -2013,7 +2049,7 @@ cmd_wiki_lint() {
     # 2. Index.md vs topics/ directory mismatch
     if [ -f "wiki/Index.md" ] && [ -d "wiki/topics" ]; then
         # Files referenced in Index but missing on disk
-        grep -o "topics/[^)]*\.md" wiki/Index.md 2>/dev/null | sort -u | while read -r ref; do
+        { grep -o "topics/[^)]*\.md" wiki/Index.md 2>/dev/null || true; } | sort -u | while read -r ref; do
             if [ ! -f "wiki/${ref}" ]; then
                 echo -e "  ${RED}[MISSING]${NC} Index.md → ${ref} (file not found)" >&2
                 issues=$((issues + 1))
@@ -2546,7 +2582,7 @@ cmd_sessions_clean() {
         [ "$(basename "$ctx_file")" = ".active" ] && continue
 
         local task_field log_count status_field
-        task_field=$(grep "^\- \*\*Task\*\*:" "$ctx_file" | sed 's/.*: //' || true)
+        task_field=$(_aib_header_field "$ctx_file" Task) || task_field=""
         log_count=$(grep -c "^- \[" "$ctx_file" 2>/dev/null) || log_count=0
         status_field=$(grep "^\- \*\*Status\*\*:" "$ctx_file" | sed 's/.*: //' || true)
 

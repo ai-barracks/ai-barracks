@@ -46,14 +46,59 @@ pass "context budget: default ceiling 32768, quiet under it"
 
 chk="$(AIB_RULES_MAX_BYTES=100 "$AIB_BIN" rules check "새 규칙 하나" 2>/dev/null)" || fail "rules check exit"
 echo "$chk" | grep -q "상한" && echo "$chk" | grep -q "RULES.md:5" || fail "rules check names a rule to retire: $chk"
-json="$(AIB_RULES_MAX_BYTES=100 "$AIB_BIN" rules check "새 규칙 하나" --json 2>/dev/null)"
+json="$(AIB_RULES_MAX_BYTES=100 "$AIB_BIN" rules check "새 규칙 하나" --json 2>/dev/null)" || fail "rules check json exit"
 echo "$json" | jq -e '.budget.over == true and .budget.retire.line == 5 and .budget.after > .budget.bytes' >/dev/null || fail "rules check json: $json"
-chk="$(AIB_RULES_MAX_BYTES=100000 "$AIB_BIN" rules check "새 규칙 하나" 2>/dev/null)"
+chk="$(AIB_RULES_MAX_BYTES=100000 "$AIB_BIN" rules check "새 규칙 하나" 2>/dev/null)" || fail "rules check exit (under)"
 echo "$chk" | grep -q "상한" && fail "under the ceiling rules check stays quiet: $chk"
 pass "rules check: past the ceiling, retire one when adding one"
 
-lint="$(AIB_RULES_MAX_BYTES=100 "$AIB_BIN" wiki lint 2>&1 >/dev/null)"
+lint="$(AIB_RULES_MAX_BYTES=100 "$AIB_BIN" wiki lint 2>&1 >/dev/null)" || fail "wiki lint exit (over): $lint"
 echo "$lint" | grep -q "\[RULES OVER\]" || fail "wiki lint reports the ceiling: $lint"
-lint="$(AIB_RULES_MAX_BYTES=100000 "$AIB_BIN" wiki lint 2>&1 >/dev/null)"
+lint="$(AIB_RULES_MAX_BYTES=100000 "$AIB_BIN" wiki lint 2>&1 >/dev/null)" || fail "wiki lint exit (under): $lint"
 echo "$lint" | grep -q "\[RULES OVER\]" && fail "wiki lint quiet under the ceiling"
 pass "wiki lint: [RULES OVER] past the ceiling"
+
+# --- review fixes (Codex gpt-6-astra, 2026-12-10) ----------------------------------
+# "after" is exact (bytes + new rule + newline), equal is not over, crossing from
+# under to over warns, and the warning shows the sum it compares.
+NEW="새 규칙 하나"; NB=$(printf '%s' "$NEW" | wc -c | tr -d ' ')
+json="$(AIB_RULES_MAX_BYTES=$((BYTES + NB + 1)) "$AIB_BIN" rules check "$NEW" --json 2>/dev/null)" || fail "rules check exit (equal)"
+echo "$json" | jq -e --argjson a $((BYTES + NB + 1)) '.budget.after == $a and .budget.over == false' >/dev/null \
+    || fail "after = bytes + rule + newline, equal is not over: $json"
+json="$(AIB_RULES_MAX_BYTES=$((BYTES + NB)) "$AIB_BIN" rules check "$NEW" --json 2>/dev/null)" || fail "rules check exit (cross)"
+echo "$json" | jq -e '.budget.over == true and .budget.bytes <= .budget.max' >/dev/null || fail "under before, over after: $json"
+chk="$(AIB_RULES_MAX_BYTES=$((BYTES + NB)) "$AIB_BIN" rules check "$NEW" 2>/dev/null)" || fail "rules check text exit"
+echo "$chk" | grep -qF "$BYTES + 새 $NB + 줄바꿈 1 = $((BYTES + NB + 1)) > $((BYTES + NB))" || fail "the warning shows the sum it compares: $chk"
+pass "rules check: exact after with the newline, equal is not over, crossing warns"
+
+# wiki lint finishes (exit 0, summary line) on an Index with no topic links.
+AIB_RULES_MAX_BYTES=100 "$AIB_BIN" wiki lint >/dev/null 2>"$TMP/lint.err" || fail "wiki lint exit: $(cat "$TMP/lint.err")"
+grep -q "Wiki lint:" "$TMP/lint.err" || fail "wiki lint reaches its summary: $(cat "$TMP/lint.err")"
+pass "wiki lint: runs to the end on an Index without topic links"
+
+# Bullets in fenced code and HTML comments are not rules.
+BR2="$TMP/b2"; mkdir -p "$BR2/wiki/topics"; cd "$BR2" || fail "cd b2"
+touch agent.yaml; printf '| Topic | File |\n|---|---|\n' > wiki/Index.md
+cat > RULES.md <<'EOF2'
+# Rules
+- [2026-05-04] real rule
+```
+- example only in a fence
+```
+<!--
+- hidden example in a comment
+-->
+- [2026-06-01] second real rule
+EOF2
+out="$("$AIB_BIN" context budget --json 2>/dev/null)" || fail "budget exit (b2)"
+got=$(echo "$out" | jq -c '[.rules_budget.oldest[] | .line]')
+[ "$got" = "[2,9]" ] || fail "only real bullets are retire candidates: $got"
+got=$(echo "$out" | jq -c '[.rules_top[] | .line] | sort')
+[ "$got" = "[2,9]" ] || fail "only real bullets are the longest: $got"
+pass "context budget: bullets in code fences and HTML comments are not rules"
+
+# A large RULES.md: the helper succeeds (no SIGPIPE status from sort | head).
+LC_ALL=C awk 'BEGIN { for (i = 0; i < 100000; i++) printf "- [2026-01-01] rule %d\n", i }' > RULES.md
+( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; set -o pipefail; _rules_by_review RULES.md 5 >/dev/null ) || fail "large RULES.md: helper exit status $?"
+( AIB_SOURCE_ONLY=1 source "$AIB_BIN"; set -o pipefail; _budget_top_bullets RULES.md 5 >/dev/null ) || fail "large RULES.md: top bullets exit status $?"
+pass "large RULES.md: helpers exit 0"
