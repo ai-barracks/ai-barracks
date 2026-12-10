@@ -62,7 +62,8 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 | 기능 | 설명 |
 |------|------|
 | 🔄 **Cross-CLI Handoff** | Claude/Codex가 같은 배럭을 공유. 이어받을 때 이전 세션 요약과 **같은 배럭의 관련 근거**(다른 시점의 결정·실패·반례)를 골라 넘김 (`aib handoff`, v1.7) |
-| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7) |
+| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7). RULES.md 상한(기본 32KB)을 넘으면 검토가 가장 오래된 규칙부터 은퇴 후보로 보여 줌 (v1.8) |
+| ✅ **Done·Check** | 세션마다 끝의 정의(Done)와 확인 방법·결과(Check)를 두 줄로 — 결과가 없으면 `CHECK_MISSING` 경고(차단 안 함). 결과는 자기 신고라 증거 요지를 함께 적음 (v1.8) |
 | 🎣 **Hook 기반 자동화** | LLM이 프로토콜을 잊어도 시스템은 정상 동작. 세션 등록/정리/요약 전부 자동 |
 | 🧪 **불변식 강제** | 세션 종료 시 위반 자동 감지 → 다음 세션에 remediation 주입 |
 | 📖 **Karpathy LLM-Wiki** | Index만 로딩, 필요한 토픽만 선택 로드 — 토큰 경제성 |
@@ -197,6 +198,7 @@ your-barrack/
   ├─ .violations 주입 (remediation) ★                 │   • TASK_PENDING?
   └─ stdout → LLM 컨텍스트 주입                       │   • GROWTH_MISSING?
                                                      │   • UNRESOLVED_BLOCKERS?
+                                                     │   • CHECK_MISSING?
                                                      └─ 위반 → .violations 파일 ★
 
                                      ★ 다음 SessionStart에서 LLM에 자동 주입
@@ -212,6 +214,7 @@ your-barrack/
 
 1. **세션 종료 시 위반을 스크립트로 자동 감지**
    - `TASK_PENDING` — Task 필드가 업데이트 안 됨
+   - `CHECK_MISSING` — Check 줄에 `→ 통과|실패|생략: 사유|미실시` 결과가 없음 (v1.8, 경고만. 세션 ID 날짜가 `AIB_CHECK_SINCE`(기본 20261211) 이후이고 Task와 Log가 있는 세션)
    - `GROWTH_MISSING` — 의미있는 작업이 있으나 지식 추출이 비어있음
    - `UNRESOLVED_BLOCKERS` — 해소 안 된 블로커
    - macOS에서는 1.7.2 전까지 이 검사들이 BSD sed 오류로 섹션을 늘 비어 있다고 읽었습니다(`GROWTH_MISSING`이 거의 매번 뜨고, Blockers 이월은 한 번도 되지 않음). 1.7.2부터 섹션을 awk로 읽고, 읽지 못한 섹션은 판정하지 않고 경고합니다.
@@ -463,7 +466,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib init [path]` | 배럭 초기화 + hook 자동 설정 |
 | `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작 |
 | `aib status` | 활성 세션 + wiki 통계 |
-| `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`) |
+| `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
 | `aib sessions clean [--dry-run]` | 빈 세션 파일 정리 |
 | `aib sessions gc [--dry-run]` | 죽은 liveness sidecar + stuck-active 세션 파일 수거 (변종 B/G, v1.3.2) |
 | `aib sessions verify [--quiet]` | 봉인 이후 바뀐 종료 세션 파일 보고 (exit 0 정상 / 1 변경·삭제 / 2 검증 불가) |
@@ -473,8 +476,8 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
-| `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용) |
-| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7) |
+| `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
+| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
@@ -584,7 +587,7 @@ CommandCenter 1.x(xterm.js) 내장 터미널에서 보고된 문제입니다. Co
 
 Wiki도 마찬가지. Index만 항상 로드하고 토픽은 on-demand. **세션 시작 토큰 풋프린트를 최소화하는 것**이 설계 원칙입니다.
 
-다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다.
+다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다. RULES.md가 상한을 넘으면 새 규칙 하나를 넣을 때 은퇴할 규칙 하나를 함께 검토합니다. 은퇴는 사람이 하고, 원문은 `RULES.archive.md`로 옮겨 사유를 한 줄 붙입니다. 다시 본 규칙에는 `(검토 YYYY-MM-DD)`를 달아 순서를 뒤로 보냅니다. 자동 기한(예: 90일)은 두지 않습니다.
 
 ### 3. 특정 CLI에 묶이지 않는다
 

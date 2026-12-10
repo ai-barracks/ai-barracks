@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.0] - 2026-12-10
+
+### Added
+- **Done·Check in the session file.** New sessions get two lines under Task: `- **Done**: <what finishes it>` and `- **Check**: <how it is verified> → <통과|실패|생략: 사유|미실시> (<evidence>)`. The protocol line about Task now says to write both with Task and the result at the end (no new line in the always-loaded protocol), and the `hook start` hint mentions them. Details in `docs/session-protocol.md`.
+- **`CHECK_MISSING`** (warn only, never blocks): `hook end` records it when a session ends without a result after `→`. It applies to sessions whose ID date is on or after `AIB_CHECK_SINCE` (default `20261211`, the day after this release), with a Task and at least one Log entry. Any result counts — `미실시` written honestly is not a warning. The result is the agent's own report: a wrong "통과" is not caught, so the evidence goes with it and an unbroken run of passes is a reason to look.
+- **RULES.md ceiling.** Every session reads RULES.md before any work, so it has a byte ceiling (default 32768; `AIB_RULES_MAX_BYTES`). Past it, `aib context budget` says by how much, `aib rules check` warns when a new rule would cross it and names one rule to retire, and `aib wiki lint` reports `[RULES OVER]`. Rules are listed oldest review first: an explicit `(검토 YYYY-MM-DD)` wins over the date a rule was written (`- [YYYY-MM-DD`), and a rule with neither comes first. Nothing is removed automatically — a person moves a rule to `RULES.archive.md` with a reason. `--json` gains `rules_budget` (budget) and `budget` (rules check).
+
+### Docs
+- README: Done·Check and the RULES ceiling in the feature table, `CHECK_MISSING` in the invariants, the commands reference.
+
 ## [1.7.2] - 2026-12-10
 
 ### Fixed
