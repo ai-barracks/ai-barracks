@@ -214,6 +214,7 @@ your-barrack/
    - `TASK_PENDING` — Task 필드가 업데이트 안 됨
    - `GROWTH_MISSING` — 의미있는 작업이 있으나 지식 추출이 비어있음
    - `UNRESOLVED_BLOCKERS` — 해소 안 된 블로커
+   - macOS에서는 1.7.2 전까지 이 검사들이 BSD sed 오류로 섹션을 늘 비어 있다고 읽었습니다(`GROWTH_MISSING`이 거의 매번 뜨고, Blockers 이월은 한 번도 되지 않음). 1.7.2부터 섹션을 awk로 읽고, 읽지 못한 섹션은 판정하지 않고 경고합니다.
 2. **위반을 `.violations` 파일로 영구 기록**
 3. **다음 세션 시작 시 LLM 컨텍스트에 자동 주입** (remediation injection)
 4. LLM이 이전 실수를 알고 작업 시작 → 재발 방지
