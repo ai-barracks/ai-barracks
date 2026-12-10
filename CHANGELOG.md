@@ -8,7 +8,7 @@
 - **RULES.md ceiling.** Every session reads RULES.md before any work, so it has a byte ceiling (default 32768; `AIB_RULES_MAX_BYTES`). Past it, `aib context budget` says by how much, `aib rules check` warns when a new rule would cross it and names one rule to retire, and `aib wiki lint` reports `[RULES OVER]`. Rules are listed oldest review first: an explicit `(검토 YYYY-MM-DD)` wins over the date a rule was written (`- [YYYY-MM-DD`), and a rule with neither comes first. Nothing is removed automatically — a person moves a rule to `RULES.archive.md` with a reason. `--json` gains `rules_budget` (budget) and `budget` (rules check).
 
 ### Docs
-- README: Done·Check and the RULES ceiling in the feature table, `CHECK_MISSING` in the invariants, the commands reference.
+- README: the idea behind 1.8.0 in the existing style — **Validated Production** ([Addy Osmani, 2026](https://x.com/addyosmani/article/2128026328871952420)) as a fifth prior idea in the Origin Story, Design Philosophy 6 ("만드는 것보다 확인하고 버리는 것이 병목이다") and a design note on what was taken from the essay and what was changed, like the HyperHarness note. Also Done·Check and the RULES ceiling in the feature table, `CHECK_MISSING` in the invariants, `RULES.archive.md` in the directory tree, the commands reference.
 
 ## [1.7.2] - 2026-12-10
 
