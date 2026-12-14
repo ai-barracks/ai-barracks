@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.8.1] - Unreleased
+
+### Fixed
+- **Codex sessions were never checked at the end.** The checks (`TASK_PENDING`, `CHECK_MISSING`, `GROWTH_MISSING`, `UNRESOLVED_BLOCKERS`) ran only in `hook end`, which Codex never calls: its native SessionEnd and the `aib start` wrapper (Codex, Gemini) closed and sealed the file without a verdict, and Codex's SessionStart injected nothing but the session path and the seal report. So the remediation loop never ran for Codex. The checks are now one read-only verdict (`_aib_session_verdict`, never writes the session file, so it runs after the seal) recorded once per session — by `hook end`, Codex's SessionEnd and the wrapper's exit — and the next SessionStart, Claude's or Codex's, catches up on up to 5 ended sessions nobody checked (a killed hook; Codex's SessionEnd has 1-3 s). Codex's SessionStart JSON now carries the same `[AIB VIOLATION]`/`[AIB BLOCKER]` lines as Claude's. `CHECK_MISSING` also applies to Codex's dateless IDs (`codex-native-<hash>`), dated by their Started field. A marker in `sessions/.checks/` (the folder ignores itself) records that a session was checked; sessions before `AIB_CATCHUP_SINCE` (default `20261215`) are not caught up, so an upgrade does not flood the next session with old verdicts.
+- **`aib init` alone made an incomplete barrack.** It stopped after the protocol blocks: no `GROWTH.md` (which the protocol tells the agent to read), no `docs/`, no skills or their wiring, and `agent.yaml` kept the literal `aib_version: {{AIB_VERSION}}` until the first `aib sync`. CommandCenter ran init + sync, so the two paths gave different barracks. `aib init` now runs the same file steps as `aib sync` (`_aib_sync_files`); a sync right after init changes nothing.
+
+### Tests
+- `tests/test_codex_session_checks.sh` (fails on 1.8.0 at "Codex SessionEnd recorded no verdict"), `tests/test_init_parity.sh` (fails on 1.8.0 at "init did not create GROWTH.md").
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

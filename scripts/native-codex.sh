@@ -119,7 +119,11 @@ cmd_hook_native_codex() (
             # Codex's JSON form (issue #30: plain text starting with "[" was
             # parsed as JSON and the hook marked failed).
             local context
+            # 1.8.1: the same remediation as Claude's hook start — verdicts for ended
+            # sessions nobody checked, then their violations and the last blockers.
             context="$(printf '[AIB SESSION] Your session file: %s/%s\nUpdate Task, Log, Decisions and Blockers during meaningful work. Do not use shared sessions/.active for identity.\n' "$(pwd -P)" "$ctx"
+                       _aib_catchup_checks "$sid" 2>/dev/null || true
+                       _aib_remediation_report "$sid" 2>/dev/null || true
                        _aib_seal_report || true)"
             jq -cn --arg c "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
             state=working ;;
@@ -131,6 +135,9 @@ cmd_hook_native_codex() (
                 mv "$tmp" SESSIONS.md
                 _sed_inplace "$ctx" -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
                     -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/"
+                # 1.8.1: Codex sessions get the end-of-session checks too (read-only;
+                # the next SessionStart catches up if this hook is cut short).
+                _aib_record_verdict "$sid" force 2>/dev/null || true
                 _aib_seal_write "$sid" || true
             fi
             state=done ;;

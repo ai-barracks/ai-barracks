@@ -222,6 +222,7 @@ your-barrack/
    - `GROWTH_MISSING` — 의미있는 작업이 있으나 지식 추출이 비어있음
    - `UNRESOLVED_BLOCKERS` — 해소 안 된 블로커
    - macOS에서는 1.7.2 전까지 이 검사들이 BSD sed 오류로 섹션을 늘 비어 있다고 읽었습니다(`GROWTH_MISSING`이 거의 매번 뜨고, Blockers 이월은 한 번도 되지 않음). 1.7.2부터 섹션을 awk로 읽고, 읽지 못한 섹션은 판정하지 않고 경고합니다.
+   - 1.8.1 전까지 이 검사는 Claude의 `hook end`에서만 돌았습니다. Codex(네이티브 hook과 `aib start` 래퍼)는 세션을 닫고 봉인만 해서 검사도, 다음 세션의 remediation 주입도 없었습니다. 1.8.1부터 검사는 세션 파일을 건드리지 않는 판정 하나로 모든 경로(Claude `hook end`, Codex SessionEnd, 래퍼 종료)가 한 번씩 기록하고, 아무도 검사하지 않은 종료 세션은 다음 SessionStart(Claude·Codex)가 따라잡습니다(최대 5개, `AIB_CATCHUP_SINCE` 이후).
 2. **위반을 `.violations` 파일로 영구 기록**
 3. **다음 세션 시작 시 LLM 컨텍스트에 자동 주입** (remediation injection)
 4. LLM이 이전 실수를 알고 작업 시작 → 재발 방지
