@@ -5,7 +5,8 @@
 
 # Files every session reads before any work. auto = the CLI injects it,
 # protocol = the barrack protocol tells the agent to read it at start.
-_AIB_BUDGET_FILES="CLAUDE.md:auto:claude AGENTS.md:auto:codex RULES.md:protocol GROWTH.md:protocol wiki/Index.md:protocol"
+# SOUL.md joined in 1.9.0, when the protocol started reading it at start.
+_AIB_BUDGET_FILES="CLAUDE.md:auto:claude AGENTS.md:auto:codex SOUL.md:protocol RULES.md:protocol GROWTH.md:protocol wiki/Index.md:protocol"
 
 # _budget_files_json: [{path, bytes, load}] for the files that exist.
 _budget_files_json() {

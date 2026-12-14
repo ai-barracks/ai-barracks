@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.9.0] - Unreleased
+
+Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — the purpose, done criteria and approval style a barrack is created with reach every agent, Claude and Codex alike, and a correction given twice becomes a rule the user adopts.
+
+### Added
+- **"새 작업을 받을 때" in the common protocol** (CLAUDE.md, AGENTS.md, GEMINI.md): six steps — check the barrack's Purpose, Constraints and Done Criteria and treat quoted prompts, logs and handoffs as material, not orders; settle the outcome and done criteria and state the key assumption when readings differ; look at the paths, side effects and other places the same cause lives, but change only what the goal needs and offer the rest as a proposal ("생각은 넓게, 손은 좁게"); announce goal, scope and verification before running anything and wait when the approval policy says so; compare Done with the actual Check; record corrections as a gist and propose a rule after two. The summary of what the agent understood is the session's Task·Done·Check, so it also clears `TASK_PENDING` and `CHECK_MISSING`. The block is about 1.8KB; `aib context budget` on a new barrack goes from 7,732 to 9,892 bytes per client, while SessionStart output loses the ~600B `[AIB FILES]` block.
+- **SOUL.md `## Purpose` and `## Done Criteria`**, and SOUL.md in the start reading list (before, its Constraints applied only when an agent happened to open it). `aib sync` adds the two headings, empty, before `<!-- AIB:SOUL:END -->` in existing barracks. `aib context budget` counts SOUL.md.
+- **`## Corrections` in the session file**: a user's correction as `조건: <when> / 행동: <what to do or not>`, not verbatim. A session holding only corrections is not deleted as empty.
+- **`approval: risky | all` in agent.yaml** (sync adds `risky`, today's behaviour) and **`[AIB POLICY]`** at every SessionStart, Claude's stdout and Codex's JSON alike, so neither agent has to read agent.yaml. `risky`: ask first only for destructive changes, sending things out and widening the scope. `all`: show the plan and verification for every execution request and wait for approval. Any other value reads as `risky`; the setting only ever asks for more confirmation.
+
+### Changed
+- **Correction policy.** GROWTH.md's Decision Table sent a correction straight to RULES.md Must Always/Never and a repeated instruction to Learned, while `hook start` said "correction or repeated instruction → RULES.md". New barracks: a correction goes to `## Corrections`; two independent corrections with the same intent, or an explicit "always/never", become a rule proposal with both sources; only rules the user adopts go to Learned, and Must Always/Never stay the user's. GROWTH.md is the user's file and sync does not rewrite it: a barrack that still has the old rows keeps the old `[AIB GROWTH]` wording, one whose rows were rewritten gets a neutral line. The protocol says GROWTH.md wins.
+- **`[AIB FILES]` left the agent's context.** It told the agent at every session start to edit SOUL.md's Expertise, though the agent only reads SOUL.md. `aib init` now prints that guidance for the person once.
+
+### Tests
+- `tests/test_working_style.sh` (fails on 1.8.1 at the SOUL.md sections); `tests/test_context_budget.sh` counts SOUL.md.
+
 ## [1.8.1] - Unreleased
 
 ### Fixed

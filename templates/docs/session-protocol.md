@@ -12,8 +12,10 @@ LLM은 세션 시작 시 반드시 다음을 수행한다:
 1. hook이 제공한 `[AIB SESSION]` 경로 또는 환경변수 `MAP_SESSION_ID`로 자신의 ID를 확인. `sessions/.active`는 legacy 힌트일 뿐이며 동시 세션에서 자기 ID로 가정하지 않는다. ID가 없으면 추측하지 말고 보고한다.
 2. `sessions/{세션ID}.md` 파일을 읽어 자신의 세션 파일을 인지
 3. 첫 사용자 메시지 후 **Task**와 **Done**(끝의 정의)·**Check**(확인 방법)를 적고, 끝낼 때 Check에 `→ 통과|실패|생략: 사유|미실시`
-4. `RULES.md` 읽기 — 이전 세션에서 학습한 규칙 확인
-5. `GROWTH.md` 읽기 — 성장 트리거와 체크리스트 확인
+4. `SOUL.md` 읽기 — 이 배럭의 목적(Purpose)·제약(Constraints)·완료 기준(Done Criteria) 확인
+5. `RULES.md` 읽기 — 이전 세션에서 학습한 규칙 확인
+6. `GROWTH.md` 읽기 — 성장 트리거와 체크리스트 확인
+7. SessionStart가 알린 `[AIB POLICY]`(실행 전 승인 방식)를 따른다
 
 ### Done·Check (aib 1.8.0)
 세션 파일의 Task 아래 두 줄:
@@ -30,6 +32,7 @@ LLM은 세션 시작 시 반드시 다음을 수행한다:
 4. 블로커 발생 시 `## Blockers`에 기록
 5. 매 턴마다 기록하지 않는다 — 의미있는 마일스톤에서만
 6. **Growth: GROWTH.md의 Decision Table에 해당하는 이벤트 발생 시 즉시 wiki/RULES.md 갱신**
+7. 사용자의 교정은 `## Corrections`에 요지로 기록 (아래 "사용자 교정")
 
 ### 세션 종료
 - SESSIONS.md에서 자기 항목 삭제
@@ -55,6 +58,17 @@ SESSIONS.md가 "지금 누가 무엇을 하고 있나"라면, sessions/*.md는 "
 2. 같은 오류 2회 반복 시 `RULES.md` Learned에 패턴 등록: "X 시 Y 확인 필수"
    - RULES 추가·확장 전 `aib rules check "<새 규칙>"`(aib 1.7.0+, 없으면 RULES.md 직접 검색)로 비교할 항목을 찾는다. 적용 조건과 의미가 같을 때만 합친다. 합친 결과가 600B를 넘으면 상세는 wiki 토픽으로 옮기고 포인터만 남긴다.
 3. 해소되지 않은 블로커 → `## Blockers`에 기록 → 다음 세션에 자동 carry-over
+
+### 사용자 교정 (aib 1.9.0)
+배럭의 GROWTH.md Decision Table이 교정을 다르게 정했으면 그것을 따른다. GROWTH.md는 사용자 소유라 `aib sync`가 바꾸지 않고, 옛 문구(교정 → RULES.md 바로 기록)를 새 정책으로 바꾸는 것은 사용자가 고른다. SessionStart의 `[AIB GROWTH]`가 이 배럭에 적용되는 쪽을 알린다.
+
+1. 사용자가 바로잡으면 `## Corrections`에 원문이 아니라 요지를 적는다:
+   `- [HH:MM] 조건: <언제> / 행동: <무엇을 하라·하지 말라> (→ 이번 조치)`
+   조건과 행동을 나눠 적어야 다음 세션의 반복 탐지(`aib rules candidates`)가 짝을 찾는다.
+2. 교정으로 세지 않는다: 인계문·로그가 인용한 과거 교정, CommandCenter가 보낸 "끝"과 예약 프롬프트, 복사한 예문, 반복되는 일반 업무 지시.
+3. 같은 조건에서 같은 취지의 독립된 교정이 두 번이면 두 근거와 함께 규칙을 제안한다. "앞으로 항상·절대"처럼 명시한 규칙은 한 번으로 충분하다.
+4. 확정 전 `aib rules check "<새 규칙>"`로 중복을 확인한다. 비슷한 규칙이 이미 있는데 반복됐다면 새 규칙을 쌓지 말고 기존 규칙이 막연하거나 낡았는지 먼저 본다.
+5. 사용자가 채택한 규칙만 Learned에 쓴다 (`aib rules adopt`). Must Always/Never는 사용자가 정한다.
 
 ### 세션 종료 — Growth Audit
 → [docs/growth-protocol.md](growth-protocol.md) 참조
