@@ -88,6 +88,10 @@ if [ -f "$_AIB_DIET_SH" ]; then
 else
     cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
     cmd_rules_check() { echo "rules check unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_candidates() { echo "rules candidates unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_adopt() { cmd_rules_candidates; }
+    cmd_rules_dismiss() { cmd_rules_candidates; }
+    _aib_repeat_report() { return 0; }
 fi
 _AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
 if [ -f "$_AIB_HANDOFF_SH" ]; then
@@ -1450,6 +1454,8 @@ cmd_hook_start() {
     # killed hooks), then deliver violations and the previous session's blockers.
     _aib_catchup_checks "$session_id" || true
     _aib_remediation_report "$session_id" || true
+    # 1.9.0: corrections given in two sessions → rule candidates for the user.
+    _aib_repeat_report || true
 
     # === Sealed session integrity: ended (RECORD) files must not change ===
     # Recomputed every start (no state), so a change stays visible until the user approves it.
@@ -3072,8 +3078,11 @@ case "${1:-}" in
     rules)
         shift
         case "${1:-}" in
-            check) shift; cmd_rules_check "$@" ;;
-            *)     log_err "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]"; exit 1 ;;
+            check)      shift; cmd_rules_check "$@" ;;
+            candidates) shift; cmd_rules_candidates "$@" ;;
+            adopt)      shift; cmd_rules_adopt "$@" ;;
+            dismiss)    shift; cmd_rules_dismiss "$@" ;;
+            *)          log_err "Usage: aib rules check|candidates|adopt|dismiss (aib rules <sub> --help)"; exit 1 ;;
         esac
         ;;
     context)
@@ -3113,6 +3122,9 @@ case "${1:-}" in
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
+        echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
+        echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"
+        echo "  rules dismiss <id> --once|--reject  Not this time / never this rule (kept on this machine)"
         echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"

@@ -126,6 +126,7 @@ cmd_hook_native_codex() (
                        _aib_policy_line . 2>/dev/null || true
                        _aib_catchup_checks "$sid" 2>/dev/null || true
                        _aib_remediation_report "$sid" 2>/dev/null || true
+                       _aib_repeat_report 2>/dev/null || true
                        _aib_seal_report || true)"
             jq -cn --arg c "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
             state=working ;;

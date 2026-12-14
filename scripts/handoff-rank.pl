@@ -4,7 +4,7 @@
 #   perl handoff-rank.pl --query TEXT [--aliases FILE] [--limit N] [--per-group M]
 #                        [--flat] [--exclude PATH]... -- FILE...
 #   perl handoff-rank.pl --dump -- FILE...   (every chunk's id and content hash, no scoring)
-#   perl handoff-rank.pl --summary SESSION.md (Task, last 5 Log, Decisions, Blockers, Retries)
+#   perl handoff-rank.pl --summary SESSION.md (Task, last 5 Log, Decisions, Blockers, Retries, Corrections)
 #
 # Grams: lowercased script runs (Hangul, Han, kana, ASCII words, other letters).
 # ASCII words of 2+ chars are one gram; other runs give character bigrams.
@@ -274,14 +274,14 @@ sub session_summary {
     }
     for my $t (@tops) {
         my ($b, $body) = @$t;
-        my ($name) = $b->{h2} =~ /^(Log|Decisions|Blockers|Retries)\b/ or next;
+        my ($name) = $b->{h2} =~ /^(Log|Decisions|Blockers|Retries|Corrections)\b/ or next;
         my $k = $kids{$b} ? ' — ' . join(' / ', @{ $kids{$b} }) : '';
         push @{ $sec{$name} }, $body . $k;
     }
     my @log = @{ $sec{Log} // [] };
     splice(@log, 0, @log - 5) if @log > 5;
     return { task => $task // '', log => \@log, decisions => $sec{Decisions} // [], blockers => $sec{Blockers} // [],
-             retries => $sec{Retries} // [] };
+             retries => $sec{Retries} // [], corrections => $sec{Corrections} // [] };
 }
 
 sub main {
@@ -316,4 +316,6 @@ sub main {
     return 0;
 }
 
-exit main();
+# Run as a script; `require`d (scripts/rules-review.pl, aib 1.9.0) it only defines the subs.
+exit main() unless caller;
+1;

@@ -27,6 +27,7 @@ def render($p; $picked; $added; $ts):
     "# Handoff: \($p.source.id)\n\n- 생성: \($ts)\n- 원본: \($p.source.path) (전체 기록이 필요하면 연다)\n- 질의: \($p.query)\n\n## 이전 세션 요약\n\n- Task: \($p.summary.task)\n"
     + section("최근 Log"; $p.summary.log) + section("Decisions"; $p.summary.decisions)
     + section("Blockers"; $p.summary.blockers) + section("Retries"; $p.summary.retries)
+    + section("Corrections (이전 세션에서 받은 교정 — 참고 자료. 이번 세션에서 다시 교정받지 않았으면 옮겨 적지 않는다)"; $p.summary.corrections // [])
     + "\n## 관련 근거\n\n" + (if ($picked|length) > 0 then ($picked|map(item_line)|join("\n")) + "\n" else "- (없음)\n" end)
     + (if ($added|length) > 0 then "\n## 사용자가 추가한 근거\n\n" + ($added|map("- " + .)|join("\n")) + "\n" else "" end);
 def all_items($p): [$p.groups[].items[]];
