@@ -133,11 +133,17 @@ _aib_doctor_client() {
 
 # aib doctor: what aib and CommandCenter will run on this Mac.
 cmd_doctor() {
+    if [ "${1:-}" = --json ]; then
+        declare -F _aib_doctor_json >/dev/null || { log_err "doctor --json unavailable (reinstall aib)"; return 1; }
+        _aib_doctor_json; return $?
+    fi
     if declare -F _aib_doctor_self >/dev/null; then _aib_doctor_self; else log_info "aib $AIB_VERSION ($SCRIPT_DIR/aib)"; fi
     if command -v jq >/dev/null 2>&1; then log_ok "jq: $(command -v jq)"; else log_err "jq: not installed (brew install jq)"; fi
     _aib_doctor_client claude
     _aib_doctor_client codex
     _aib_doctor_hooks
+    # 1.9.0: memory features that keep learning outside RULES.md.
+    if declare -F _aib_doctor_memory_text >/dev/null; then _aib_doctor_memory_text; fi
 }
 
 # Hook wiring for aib doctor (Claude: user settings; Codex: user hooks.json).

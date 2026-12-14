@@ -17,6 +17,17 @@ _budget_files_json() {
         bytes=$(wc -c < "$path" | tr -d ' ')
         out=$(jq -c --arg p "$path" --arg l "$load" --argjson b "$bytes" '. + [{path:$p, bytes:$b, load:$l}]' <<<"$out")
     done
+    # 1.9.0: Claude auto memory loads the first 200 lines (at most 25KB) of this
+    # project's MEMORY.md at every start, outside the barrack and unseen by Codex.
+    local mem state
+    if declare -F _aib_claude_memory_file >/dev/null && mem="$(_aib_claude_memory_file . 2>/dev/null)"; then
+        read -r state _ <<<"$(_aib_claude_memory_state .)"
+        if [ "$state" = true ]; then
+            bytes=$(_aib_claude_memory_loaded_bytes "$mem")
+            case "$mem" in "$HOME"/*) path="~${mem#"$HOME"}" ;; *) path="$mem" ;; esac
+            out=$(jq -c --arg p "$path" --argjson b "$bytes" '. + [{path:$p, bytes:$b, load:"auto:claude", outside:true}]' <<<"$out")
+        fi
+    fi
     printf '%s\n' "$out"
 }
 

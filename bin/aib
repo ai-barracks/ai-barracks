@@ -93,6 +93,15 @@ else
     cmd_rules_dismiss() { cmd_rules_candidates; }
     _aib_repeat_report() { return 0; }
 fi
+# Making and adding barracks (aib 1.9.0): defaults, init options and previews,
+# sync preview, barracks add, doctor --json. Plain `aib init` works without it.
+_AIB_SETUP_SH="$(dirname "$TEMPLATE_DIR")/scripts/barrack-setup.sh"
+if [ -f "$_AIB_SETUP_SH" ]; then
+    source "$_AIB_SETUP_SH"
+else
+    cmd_defaults() { echo "aib defaults unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_barracks_add() { cmd_defaults; }
+fi
 _AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
 if [ -f "$_AIB_HANDOFF_SH" ]; then
     source "$_AIB_HANDOFF_SH"
@@ -919,8 +928,53 @@ ensure_live_gitignore() {
 # ============================================================
 # aib init (v2 — includes hook auto-registration)
 # ============================================================
+_aib_init_usage() {
+    cat <<'USAGE'
+Usage: aib init [path] [options]
+  --purpose "<one line>"     SOUL.md Purpose (and agent.yaml description, used for routing)
+  --done "<criterion>"       SOUL.md Done Criteria (repeat for more bullets)
+  --approval risky|all       실행 전 승인 (agent.yaml approval; all: Claude starts in plan mode)
+  --claude-memory off|keep   off: .claude/settings.json autoMemoryEnabled false
+  --dry-run [--json]         show what init would create or change; writes nothing
+A new barrack takes approval and claude-memory from `aib defaults` when not given.
+USAGE
+}
+
 cmd_init() {
-    local target="${1:-.}"
+    local target="" purpose="" have_purpose=false approval="" memory="" dry_run=false json=false
+    local done_items=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) _aib_init_usage; return 0 ;;
+            --purpose) [ $# -ge 2 ] || { log_err "--purpose needs a value"; exit 1; }; purpose="$2"; have_purpose=true; shift ;;
+            --done)    [ $# -ge 2 ] || { log_err "--done needs a value"; exit 1; }; done_items+=("$2"); shift ;;
+            --approval) [ $# -ge 2 ] && [[ "$2" =~ ^(risky|all)$ ]] || { log_err "--approval risky|all"; exit 1; }; approval="$2"; shift ;;
+            --claude-memory) [ $# -ge 2 ] && [[ "$2" =~ ^(off|keep)$ ]] || { log_err "--claude-memory off|keep"; exit 1; }; memory="$2"; shift ;;
+            --dry-run) dry_run=true ;;
+            --json)    json=true ;;
+            -*)        log_err "Unknown option: $1 (aib init --help)"; exit 1 ;;
+            *)         [ -z "$target" ] || { log_err "One path only: $target, $1"; exit 1; }; target="$1" ;;
+        esac
+        shift
+    done
+    target="${target:-.}"
+    if $json && ! $dry_run; then log_err "--json goes with --dry-run"; exit 1; fi
+    local setup=false
+    declare -F _aib_init_options >/dev/null && setup=true
+    if ! $setup && { $dry_run || $have_purpose || [ ${#done_items[@]} -gt 0 ] || [ -n "$approval$memory" ]; }; then
+        log_err "init options unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1
+    fi
+    # A new barrack starts from the personal defaults (aib defaults); an existing
+    # one keeps its own settings unless an option says otherwise.
+    if $setup && [ ! -f "$target/agent.yaml" ]; then
+        $dry_run || _aib_defaults_first_run
+        [ -n "$approval" ] || approval="$(_aib_default approval)"
+        [ -n "$memory" ] || memory="$(_aib_default claude_memory)"
+    fi
+    if $dry_run; then
+        _aib_preview init "$target" "$json" -- "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+        return $?
+    fi
     if [ ! -d "$target" ]; then
         mkdir -p "$target"
     fi
@@ -929,6 +983,38 @@ cmd_init() {
     echo -e "${CYAN}AI Barracks v${AIB_VERSION}${NC}" >&2
     echo "Initializing workspace at: $target" >&2
     echo "" >&2
+
+    _aib_init_files "$target"
+    if $setup; then
+        _aib_init_options "$target" "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+    fi
+
+    # 9. Register in global barrack registry
+    register_barrack "$target"
+
+    # 10. Auto-configure CLI hooks
+    echo "" >&2
+    configure_hooks
+
+    echo "" >&2
+    log_ok "Barrack initialized!"
+    echo "" >&2
+    # Guidance for the person (it used to go to the agent at every session start).
+    echo "Make it yours (the agent reads these, you edit them):" >&2
+    echo "  SOUL.md     Purpose (one line), Done Criteria, Expertise, Constraints" >&2
+    echo "  agent.yaml  description (Slack routing matches on it), approval: risky|all" >&2
+    echo "  GROWTH.md   what this barrack should capture in wiki/ and RULES.md" >&2
+    echo "" >&2
+    echo "Usage:" >&2
+    echo "  aib start claude \"your task\"    Start a tracked session" >&2
+    echo "  aib status                       Show active sessions" >&2
+    echo "  aib hook continue <session_id>   Continue another session" >&2
+}
+
+# _aib_init_files <target>: the files `aib init` lays down (steps 1-8). Also run on a
+# scratch copy by `aib init --dry-run`, so it touches nothing outside <target>.
+_aib_init_files() {
+    local target="$1"
 
     # 1. SESSIONS.md
     if [ ! -f "$target/SESSIONS.md" ]; then
@@ -1005,27 +1091,6 @@ cmd_init() {
     #    protocol: a CLI-only barrack had no GROWTH.md (which the protocol tells the
     #    agent to read) and kept "aib_version: {{AIB_VERSION}}" until the first sync.
     _aib_sync_files "$target" false
-
-    # 9. Register in global barrack registry
-    register_barrack "$target"
-
-    # 10. Auto-configure CLI hooks
-    echo "" >&2
-    configure_hooks
-
-    echo "" >&2
-    log_ok "Barrack initialized!"
-    echo "" >&2
-    # Guidance for the person (it used to go to the agent at every session start).
-    echo "Make it yours (the agent reads these, you edit them):" >&2
-    echo "  SOUL.md     Purpose (one line), Done Criteria, Expertise, Constraints" >&2
-    echo "  agent.yaml  description (Slack routing matches on it), approval: risky|all" >&2
-    echo "  GROWTH.md   what this barrack should capture in wiki/ and RULES.md" >&2
-    echo "" >&2
-    echo "Usage:" >&2
-    echo "  aib start claude \"your task\"    Start a tracked session" >&2
-    echo "  aib status                       Show active sessions" >&2
-    echo "  aib hook continue <session_id>   Continue another session" >&2
 }
 
 # ============================================================
@@ -2353,6 +2418,7 @@ cmd_barracks() {
     local subcmd="${1:-list}"
 
     case "$subcmd" in
+        add) shift; cmd_barracks_add "$@" ;;
         list)
             echo -e "${CYAN}Registered Barracks${NC}" >&2
             echo "" >&2
@@ -2437,7 +2503,7 @@ cmd_barracks() {
             fi
             ;;
         *)
-            log_err "Usage: aib barracks <list|remove|route|refresh|gc [--dry-run]>"
+            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]>"
             exit 1
             ;;
     esac
@@ -2746,17 +2812,22 @@ _aib_sync_files() {
 }
 
 cmd_sync() {
-    local dry_run=false
+    local dry_run=false json=false growth=false
     local target=""
 
-    # Parse flags
-    while [[ "${1:-}" == --* ]]; do
+    # Parse flags (before or after the path)
+    while [ $# -gt 0 ]; do
         case "$1" in
-            --dry-run) dry_run=true; shift ;;
-            *) log_err "Unknown flag: $1"; exit 1 ;;
+            --dry-run) dry_run=true ;;
+            --json) json=true ;;
+            --growth-policy) growth=true ;;
+            -h|--help) echo "Usage: aib sync [path] [--dry-run [--json]] [--growth-policy]"; return 0 ;;
+            -*) log_err "Unknown flag: $1"; exit 1 ;;
+            *) [ -z "$target" ] || { log_err "One path only"; exit 1; }; target="$1" ;;
         esac
+        shift
     done
-    target="${1:-.}"
+    target="${target:-.}"
     target="$(cd "$target" && pwd)"
 
     # Verify this is a barrack
@@ -2764,12 +2835,37 @@ cmd_sync() {
         log_err "Not a barrack directory (no agent.yaml): $target"
         exit 1
     fi
+    if $json && ! $dry_run; then log_err "--json goes with --dry-run"; exit 1; fi
+
+    # 1.9.0: structured preview (CommandCenter) — the real steps on a scratch copy.
+    if $json; then
+        declare -F _aib_preview >/dev/null || { log_err "sync --json unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1; }
+        _aib_preview sync "$target" true -- $($growth && echo growth)
+        return $?
+    fi
 
     local mode=""
     $dry_run && mode=" (dry-run)"
     log_info "Syncing barrack: $(basename "$target")${mode} — aib v${AIB_VERSION}"
 
     _aib_sync_files "$target" "$dry_run"
+
+    # 5b. GROWTH.md is the user's: its correction policy changes only when asked.
+    if $growth; then
+        if $dry_run; then
+            log_info "[dry-run] Would switch GROWTH.md's correction rows to the 1.9.0 policy ($(_aib_growth_policy "$target"))"
+        else
+            local grc=0
+            _aib_growth_policy_apply "$target" || grc=$?
+            case $grc in
+                0) log_ok "GROWTH.md: corrections → ## Corrections, a rule only when the user adopts it" ;;
+                2) log_info "GROWTH.md: not the old rows ($(_aib_growth_policy "$target")) — unchanged" ;;
+                *) log_warn "GROWTH.md: could not switch the correction policy ($grc)" ;;
+            esac
+        fi
+    elif [ "$(_aib_growth_policy "$target")" = legacy ]; then
+        log_info "GROWTH.md keeps the old correction policy (correction → RULES.md). To switch: aib sync --growth-policy"
+    fi
 
     # 6. Update registry metadata
     if ! $dry_run; then
@@ -3046,6 +3142,7 @@ case "${1:-}" in
     sync)    shift; cmd_sync "$@" ;;
     council) shift; cmd_council "$@" ;;
     barracks) shift; cmd_barracks "$@" ;;
+    defaults) shift; cmd_defaults "$@" ;;
     sessions)
         shift
         case "${1:-}" in
@@ -3099,7 +3196,7 @@ case "${1:-}" in
         echo "Commands:"
         echo "  init [path]                    Initialize barrack + configure hooks"
         echo "  install <claude|codex>         Install a missing agent CLI the official way (asks first)"
-        echo "  doctor                         Show which claude/codex aib runs, duplicates, hooks"
+        echo "  doctor [--json]                Which claude/codex aib runs, hooks, Claude auto memory, Codex memories"
         echo "  update                         Update aib when a newer release is out (Homebrew; asks first)"
         echo "  start <client> [task] [--skip-permissions]  Start LLM session with tracking"
         echo "  hook start <client>            (Auto) Called by CLI SessionStart hooks"
@@ -3127,6 +3224,10 @@ case "${1:-}" in
         echo "  rules dismiss <id> --once|--reject  Not this time / never this rule (kept on this machine)"
         echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
+        echo "  sync --dry-run --json [path]   What sync would create/update/keep, and the GROWTH.md policy"
+        echo "  sync --growth-policy [path]    Switch GROWTH.md's correction rows to the 1.9.0 policy"
+        echo "  barracks add <path> [--json]   Register an existing barrack (no project file changes)"
+        echo "  defaults get|set <key> [value] Personal defaults for new barracks (approval, claude_memory, recall)"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"
         ;;
