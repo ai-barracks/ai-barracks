@@ -18,3 +18,18 @@ AIB_SOURCE_ONLY=1 source "$ROOT/bin/aib"
 render_session_context test Codex now 'task | & back\slash' > context
 grep -qF 'task | & back\slash' context
 echo 'PASS: model/effort/task forwarding and literal context rendering'
+
+# 1.9.0: agent.yaml `approval: all` starts Claude in plan mode and refuses --skip-permissions.
+mkdir -p "$TMP/strict" && cd "$TMP/strict"
+printf 'name: strict\napproval: all\n' > agent.yaml
+rm -f "$PROFILE_ARGS"
+PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start claude 'plan task' >/dev/null 2>&1
+[ "$(head -2 "$PROFILE_ARGS" | tr '\n' ' ')" = "--permission-mode plan " ]
+grep -qx 'plan task' "$PROFILE_ARGS"
+rm -f "$PROFILE_ARGS"
+if PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start claude --skip-permissions >/dev/null 2>&1; then exit 1; fi
+[ ! -e "$PROFILE_ARGS" ]
+printf 'name: strict\napproval: risky\n' > agent.yaml
+PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start claude >/dev/null 2>&1
+! grep -q 'permission-mode' "$PROFILE_ARGS"
+echo 'PASS: approval: all → claude --permission-mode plan; --skip-permissions refused; risky unchanged'

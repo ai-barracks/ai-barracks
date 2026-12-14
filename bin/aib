@@ -2095,6 +2095,22 @@ cmd_start() {
     fi
     [ -z "$task" ] || launch_args+=("$task")
 
+    # 1.9.0: agent.yaml `approval: all` — every execution request waits for approval.
+    # Claude enforces it natively: start in plan mode. Skipping permissions would
+    # bypass it, so it is refused for every client here. Codex and Gemini have no
+    # switch that makes plan the default: the [AIB POLICY] line is guidance only.
+    if [ "$(_aib_approval_policy .)" = all ]; then
+        if $skip_permissions; then
+            log_err "This barrack asks for approval before every execution (agent.yaml approval: all): --skip-permissions is refused"
+            exit 1
+        fi
+        case "$client" in
+            claude) launch_args=(--permission-mode plan ${launch_args[@]+"${launch_args[@]}"})
+                    log_info "approval: all → claude --permission-mode plan" ;;
+            *)      log_info "approval: all → $client: guidance only ([AIB POLICY]); no switch makes plan its default" ;;
+        esac
+    fi
+
     # Build permission-skip flags per client (computed up-front so both branches see them).
     local skip_flags=""
     if $skip_permissions; then
