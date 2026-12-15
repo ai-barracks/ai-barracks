@@ -1913,7 +1913,8 @@ _aib_catchup_checks() {
     [ "${#files[@]}" -gt 0 ] || return 0
     # One awk for every candidate: header Status and Started (as _aib_header_field
     # reads them — a field written twice is no value) and the old Summary marker.
-    while IFS="$(printf '\t')" read -r f status started summary; do
+    # Unit separator, not a tab: IFS whitespace would merge an empty field away.
+    while IFS=$'\037' read -r f status started summary; do
         [ "$n" -ge 5 ] && break
         [ "$summary" = 1 ] && continue
         case "$status" in completed*|interrupted*) ;; *) continue ;; esac
@@ -1933,7 +1934,7 @@ _aib_catchup_checks() {
         }
         function trim(v) { sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); return v }
         function flush() {
-            if (name != "") printf "%s\t%s\t%s\t%d\n", name, (ns == 1 ? trim(st) : ""), (nd == 1 ? trim(sd) : ""), summ
+            if (name != "") printf "%s\037%s\037%s\037%d\n", name, (ns == 1 ? trim(st) : ""), (nd == 1 ? trim(sd) : ""), summ
         }
         FNR == 1 { flush(); name = FILENAME; ns = nd = summ = body = 0; st = sd = ""; md_fence = ""; md_comment = 0 }
         /^## Summary \(auto-generated\)/ { summ = 1 }
