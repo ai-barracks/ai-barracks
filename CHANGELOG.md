@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **`aib init` makes the barrack a git repository** ([ai-barracks-cc#1](https://github.com/ai-barracks/ai-barracks-cc/issues/1) "Git 초기화가 안된 Barrack"): a folder that is in no repository gets `git init` (no commit, your git config decides the branch name; the `.gitignore` init lays down already keeps `sessions/.live/` and the other machine-local files out). A folder inside a repository — a barrack in a monorepo — is left as it is and init names the repository; `--no-git` skips git. When git cannot tell (a repository owned by someone else, "dubious ownership") init warns and leaves it. git's answer is read with `LC_ALL=C`, so a translated git does not hide "not a git repository", and `GIT_DIR`/`GIT_WORK_TREE` in the environment are ignored. `aib barracks add` still changes nothing.
+- The preview says which: `aib init --dry-run` prints a `git` line, and `--json` has `git: {state: init|existing|off|no_git|unknown, toplevel, message}` (`null` for sync), so CommandCenter can show it before making the barrack.
+
+### Tests
+- `tests/test_init_git.sh` (fails on 1.12.1 at "preview git: null"): a new repository with no commit, a sub-folder of a repository, `--no-git`, `GIT_DIR` in the environment, and a git that cannot tell or answers in Korean. `tests/test_barrack_setup.sh` leaves `.git/` out of its comparison of the preview with what init made.
+
 ## [1.12.1] - 2026-12-16
 
 ### Upgrade

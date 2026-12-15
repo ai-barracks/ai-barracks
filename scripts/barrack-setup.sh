@@ -2,7 +2,7 @@
 # Making and adding barracks (aib 1.9.0). Sourced by bin/aib.
 #
 #   aib defaults get [key] [--json] | set <key> <value>   personal defaults for NEW barracks
-#   aib init <path> --purpose T --done T... --approval risky|all --claude-memory off|keep
+#   aib init <path> --purpose T --done T... --approval risky|all --claude-memory off|keep [--no-git]
 #   aib init <path> --dry-run [--json]    what init would create or change (nothing written)
 #   aib sync [path] --dry-run --json      the same for sync, plus the GROWTH.md correction policy
 #   aib sync [path] --growth-policy       switch GROWTH.md's correction rows to the 1.9.0 policy
@@ -273,9 +273,9 @@ _aib_yaml_value() {  # <file> <key>: the top-level scalar, unquoted, comment rem
     sed -n "s/^$2:[[:space:]]*//p" "$1" 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//; s/^"\(.*\)"$/\1/; s/[[:space:]]*$//'
 }
 
-# _aib_preview <kind: init|sync> <target> <json?> -- <step args...>
+# _aib_preview <kind: init|sync> <target> <json?> <git: on|off for init, - for sync> <step args...>
 _aib_preview() {
-    local kind="$1" target="$2" json="$3" scratch name before after files exists=false; shift 4
+    local kind="$1" target="$2" json="$3" git_mode="$4" scratch name before after files exists=false git_plan='null'; shift 4
     [ -f "$target/agent.yaml" ] && exists=true
     name="$(basename "$(cd "$target" 2>/dev/null && pwd || echo "$target")")"
     scratch="$(mktemp -d "${TMPDIR:-/tmp}/aib-preview.XXXXXX")" || return 1
@@ -289,6 +289,11 @@ _aib_preview() {
           if [ "${1:-}" = growth ]; then _aib_growth_policy_apply "$after"; fi ) >/dev/null 2>&1 || true
     fi
     files="$(_aib_preview_diff "$before" "$after")"
+    if [ "$kind" = init ]; then
+        local plan; plan="$(_aib_git_plan "$target" "$git_mode")"
+        git_plan=$(jq -cn --arg s "${plan%%$'\t'*}" --arg d "${plan#*$'\t'}" \
+            '{state: $s, toplevel: (if $s == "existing" then $d else null end), message: (if $s == "unknown" then $d else null end)}')
+    fi
     local out
     out=$(jq -cn --arg kind "$kind" --arg target "$target" --argjson exists "$exists" --argjson files "$files" \
         --argjson soul "$(_aib_soul_json "$after")" \
@@ -300,7 +305,7 @@ _aib_preview() {
         --arg growth_after "$(_aib_growth_policy "$after")" \
         --arg protocol "$(cat "$TEMPLATE_DIR/session-memory-protocol.md")" \
         --arg settings "$(cat "$after/.claude/settings.json" 2>/dev/null)" \
-        --arg settings_before "$(cat "$before/.claude/settings.json" 2>/dev/null)" '
+        --arg settings_before "$(cat "$before/.claude/settings.json" 2>/dev/null)" --argjson git "$git_plan" '
         {schema: 1, kind: $kind, target: $target, barrack_exists: $exists,
          files: $files,
          managed_skills: $managed,
@@ -311,12 +316,19 @@ _aib_preview() {
          claude_settings: (if $settings == "" then null else ($settings | fromjson? // null) end),
          claude_settings_changed: ($settings != $settings_before),
          growth_policy: {current: $growth, after: $growth_after, update_available: ($growth == "legacy")},
+         git: $git,
          prompt_preview: {policy_line: $policy, protocol: $protocol}}')
     rm -rf "$scratch"
     if [ "$json" = true ]; then printf '%s\n' "$out"; return 0; fi
     jq -r '
         "\(.kind) preview — \(.target)\(if .barrack_exists then " (existing barrack)" else "" end): \(.summary.create) create, \(.summary.update) update, \(.summary.keep) keep",
         (.files[] | select(.action != "keep") | "  \(.action)  \(.path)"),
+        (if .git == null then empty
+         elif .git.state == "init" then "  git     init — a new repository, no commit"
+         elif .git.state == "existing" then "  git     inside the repository at \(.git.toplevel)"
+         elif .git.state == "off" then "  git     skipped (--no-git)"
+         elif .git.state == "no_git" then "  git     not installed — the barrack will not be a repository"
+         else "  git     could not tell (\(.git.message)) — left as it is" end),
         (if .growth_policy.update_available then "  GROWTH.md: 교정 정책이 옛 문구입니다 — 바꾸려면 aib sync --growth-policy (선택)" else empty end)' <<<"$out" >&2
 }
 
