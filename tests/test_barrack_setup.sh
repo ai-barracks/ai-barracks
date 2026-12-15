@@ -20,7 +20,7 @@ hashes() { (cd "$1" && find . \( -type f -o -type l \) -not -path './sessions/*'
     if [ -L "$f" ]; then printf '%s -> %s\n' "$f" "$(readlink "$f")"; else printf '%s %s\n' "$f" "$(cksum < "$f")"; fi; done); }
 
 # --- 1. aib defaults ---------------------------------------------------------------
-"$AIB" defaults get --json | jq -e '.approval == "risky" and .claude_memory == "keep" and .recall == "off" and .saved == false' >/dev/null \
+"$AIB" defaults get --json | jq -e '.schema == 1 and .approval == "risky" and .claude_memory == "keep" and .recall == "off" and .saved == false' >/dev/null \
     || fail "built-in defaults: $("$AIB" defaults get --json)"
 "$AIB" init "$TMP/plain" </dev/null >/dev/null 2>&1 || fail "plain init"
 [ -f "$HOME/.aib/defaults.json" ] && fail "init without a terminal asked for and saved defaults"

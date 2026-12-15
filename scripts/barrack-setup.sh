@@ -51,7 +51,7 @@ cmd_defaults() {
                 [[ " $_AIB_DEFAULT_KEYS " == *" $key "* ]] || { log_err "Unknown key: $key ($_AIB_DEFAULT_KEYS)"; return 1; }
                 _aib_default "$key"
             elif $json; then
-                _aib_defaults_json | jq -c --arg f "$f" --argjson saved "$([ -f "$f" ] && echo true || echo false)" '. + {file: $f, saved: $saved}'
+                _aib_defaults_json | jq -c --arg f "$f" --argjson saved "$([ -f "$f" ] && echo true || echo false)" '{schema: 1} + . + {file: $f, saved: $saved}'
             else
                 _aib_defaults_json | jq -r 'to_entries[] | "\(.key)=\(.value)"'
                 [ -f "$f" ] || echo "(not saved yet: $f)" >&2
