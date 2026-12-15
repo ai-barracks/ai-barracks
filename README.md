@@ -108,6 +108,7 @@ aib status
 - ✅ Claude Code hook 자동 주입(`~/.claude/settings.json`), **Codex hook도 사용자 전역으로 설치**(`~/.codex/hooks.json`, v1.6.2) — Codex는 처음 한 번 `/hooks`에서 'aib hook native codex'를 신뢰해야 실행합니다(한 번이면 모든 배럭). `AIB_CODEX_HOOKS=0`이면 Codex hook은 건너뜁니다
 - ✅ claude·codex가 PATH에 없어도 흔한 설치 위치(`~/.local/bin`, Homebrew, npm·nvm 등)에서 찾고, 아예 없으면 터미널에서 물어본 뒤 공식 방법으로 설치(v1.6.2)
 - ✅ 글로벌 배럭 레지스트리(`~/.aib/barracks.json`) 등록
+- ✅ 어느 Git 저장소에도 속하지 않은 폴더면 `git init`(커밋은 만들지 않음). 저장소 안의 하위 폴더면 그대로 두고 그 저장소를 알려 줌. `--no-git`이면 건너뜀(v1.11)
 - ✅ `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`에 Session-Memory Protocol 주입
 
 ### 새 맥에서 처음 쓸 때
@@ -533,6 +534,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib init [path]` | 배럭 초기화 + hook 자동 설정 |
 | `aib init [path] --purpose T --done T… --approval risky\|all --claude-memory off\|keep` | 목적·완료 기준(SOUL.md), 실행 전 승인(agent.yaml, `all`이면 Claude plan mode), Claude 자동 메모리 (v1.9) |
 | `aib init [path] --dry-run [--json]` | init이 만들고 바꿀 것만 보여 줌 — 실제 단계를 임시 사본에서 돌려 비교 (v1.9) |
+| `aib init [path] --no-git` | `git init`을 하지 않음. 기본은 저장소 밖 폴더면 `git init`(커밋 없음), 미리보기 JSON의 `git.state`가 `init`·`existing`·`off`·`no_git`·`unknown` 중 무엇을 할지 알려 줌 (v1.11) |
 | `aib barracks add <path> [--json]` | 이미 배럭인 폴더를 목록에만 등록, 프로젝트 파일 무변경 (v1.9) |
 | `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치 (v1.9, recall은 v1.10) |
 | `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9) |

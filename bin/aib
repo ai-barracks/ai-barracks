@@ -3,7 +3,7 @@
 # Usage: aib <command> [args]
 #
 # Commands:
-#   init [path]                              Initialize barrack + configure hooks
+#   init [path]                              Initialize barrack + configure hooks (+ git init; init --help)
 #   start <client> [task] [--skip-permissions]  Start LLM session with tracking
 #   hook start <client>                      (Internal) Called by CLI SessionStart hooks
 #   hook end <client>                        (Internal) Called by CLI SessionEnd hooks
@@ -968,13 +968,59 @@ Usage: aib init [path] [options]
   --done "<criterion>"       SOUL.md Done Criteria (repeat for more bullets)
   --approval risky|all       실행 전 승인 (agent.yaml approval; all: Claude starts in plan mode)
   --claude-memory off|keep   off: .claude/settings.json autoMemoryEnabled false
+  --no-git                   do not run `git init` (by default init makes the folder a git
+                             repository when it is not inside one; no commit is made)
   --dry-run [--json]         show what init would create or change; writes nothing
 A new barrack takes approval and claude-memory from `aib defaults` when not given.
 USAGE
 }
 
+# _aib_git_plan <target> <on|off>: what `aib init` does about git, as "<state>\t<detail>":
+#   init      the folder is in no repository: init runs `git init` (no commit)
+#   existing  <toplevel>: already in a repository (the barrack may be a sub-folder of it)
+#   off       --no-git
+#   no_git    git is not installed
+#   unknown   <message>: git could not tell (dubious ownership, no work tree…); left as it is
+# A target that does not exist yet is judged by its nearest existing parent. Variables
+# that point git elsewhere are dropped and the message is read in English (LC_ALL=C).
+_aib_git_plan() {
+    local target="$1" mode="$2" dir out
+    if [ "$mode" = off ]; then printf 'off\t\n'; return 0; fi
+    if ! command -v git >/dev/null 2>&1; then printf 'no_git\t\n'; return 0; fi
+    dir="$target"
+    while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+    if out="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+              LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+        printf 'existing\t%s\n' "$out"
+    elif [[ "$out" == *"not a git repository"* ]]; then
+        printf 'init\t\n'
+    else
+        printf 'unknown\t%s\n' "$(printf '%s\n' "$out" | head -1)"
+    fi
+}
+
+# _aib_init_git <target (exists, absolute)> <on|off>: issue ai-barracks-cc#1.
+_aib_init_git() {
+    local target="$1" plan state detail
+    plan="$(_aib_git_plan "$target" "$2")"
+    state="${plan%%$'\t'*}"; detail="${plan#*$'\t'}"
+    case "$state" in
+        init)
+            if (unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; git -C "$target" init -q) >/dev/null 2>&1; then
+                log_ok "Git repository initialized (no commit yet)"
+            else
+                log_warn "git init failed in $target — run it yourself, or keep the barrack without git"
+            fi ;;
+        existing) [ "$detail" = "$(cd "$target" && pwd -P)" ] || log_info "Git: inside the repository at $detail" ;;
+        no_git)   log_warn "git not found — the barrack is not a git repository (git init later)" ;;
+        unknown)  log_warn "Git: could not tell whether $target is in a repository ($detail) — left as it is" ;;
+        *)        : ;;
+    esac
+    return 0
+}
+
 cmd_init() {
-    local target="" purpose="" have_purpose=false approval="" memory="" dry_run=false json=false
+    local target="" purpose="" have_purpose=false approval="" memory="" dry_run=false json=false git_mode=on
     local done_items=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -983,6 +1029,7 @@ cmd_init() {
             --done)    [ $# -ge 2 ] || { log_err "--done needs a value"; exit 1; }; done_items+=("$2"); shift ;;
             --approval) [ $# -ge 2 ] && [[ "$2" =~ ^(risky|all)$ ]] || { log_err "--approval risky|all"; exit 1; }; approval="$2"; shift ;;
             --claude-memory) [ $# -ge 2 ] && [[ "$2" =~ ^(off|keep)$ ]] || { log_err "--claude-memory off|keep"; exit 1; }; memory="$2"; shift ;;
+            --no-git)  git_mode=off ;;
             --dry-run) dry_run=true ;;
             --json)    json=true ;;
             -*)        log_err "Unknown option: $1 (aib init --help)"; exit 1 ;;
@@ -1005,7 +1052,7 @@ cmd_init() {
         [ -n "$memory" ] || memory="$(_aib_default claude_memory)"
     fi
     if $dry_run; then
-        _aib_preview init "$target" "$json" -- "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+        _aib_preview init "$target" "$json" "$git_mode" "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
         return $?
     fi
     if [ ! -d "$target" ]; then
@@ -1021,6 +1068,7 @@ cmd_init() {
     if $setup; then
         _aib_init_options "$target" "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
     fi
+    _aib_init_git "$target" "$git_mode"
 
     # 9. Register in global barrack registry
     register_barrack "$target"
@@ -2934,7 +2982,7 @@ cmd_sync() {
     # 1.9.0: structured preview (CommandCenter) — the real steps on a scratch copy.
     if $json; then
         declare -F _aib_preview >/dev/null || { log_err "sync --json unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1; }
-        _aib_preview sync "$target" true -- $($growth && echo growth)
+        _aib_preview sync "$target" true - $($growth && echo growth)
         return $?
     fi
 
@@ -3289,7 +3337,7 @@ case "${1:-}" in
         echo "aib — AI Barracks CLI v${AIB_VERSION}"
         echo ""
         echo "Commands:"
-        echo "  init [path]                    Initialize barrack + configure hooks"
+        echo "  init [path]                    Initialize barrack + configure hooks (+ git init; aib init --help)"
         echo "  install <claude|codex>         Install a missing agent CLI the official way (asks first)"
         echo "  doctor [--json]                Which claude/codex aib runs, hooks, Claude auto memory, Codex memories"
         echo "  update                         Update aib when a newer release is out (Homebrew; asks first)"
