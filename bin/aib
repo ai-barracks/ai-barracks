@@ -1818,7 +1818,12 @@ _AIB_CATCHUP_SINCE_DEFAULT="20261215"
 # 1 when the file cannot be read. Writes nothing.
 _aib_session_verdict() {
     local sid="$1" file="sessions/${1}.md"
-    [ -f "$file" ] && [ -r "$file" ] && [ ! -L "$file" ] || return 1
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    # An unreadable file is no verdict — and says so (hook end shows it; 1.8.0 did).
+    if [ ! -r "$file" ]; then
+        log_warn "Session ${sid}: cannot read ${file} — end-of-session checks skipped."
+        return 1
+    fi
     local log_count decisions extractions blockers sections_read=true decision_count
     log_count=$(grep -c "^- \[" "$file" 2>/dev/null) || log_count=0
     decisions=$(_aib_section_body "$file" "Decisions") || sections_read=false
