@@ -18,6 +18,7 @@ aib sync                                   # per barrack
 - Codex: hooks are unchanged, so nothing needs trusting again.
 - Sessions from before 2026-12-15 are not caught up by the end-of-session checks (`AIB_CATCHUP_SINCE`).
 
+### Related records at a new request (experiment)
 
 An experiment, off by default: at a new request the agent gets the few records of this barrack that overlap it. Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) §5; registered with a keep criterion and verdict date in CommandCenter's [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) (E4).
 
@@ -36,7 +37,7 @@ An experiment, off by default: at a new request the agent gets the few records o
 
 ## [1.9.0] - 2026-12-15 (released in 1.10.0)
 
-Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — the purpose, done criteria and approval style a barrack is created with reach every agent, Claude and Codex alike, and a correction given twice becomes a rule the user adopts.
+Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — the purpose, done criteria and approval style a barrack is created with reach every agent, Claude and Codex alike, and a correction given twice becomes a rule the user adopts. Starting point: Andrej Karpathy's [observations on LLM coding pitfalls](https://x.com/karpathy/status/2015883857489522876) as collected in [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) — think before coding, simplicity first, surgical changes, goal-driven execution — moved from one project file into the barrack, for every client.
 
 ### Added
 - **"새 작업을 받을 때" in the common protocol** (CLAUDE.md, AGENTS.md, GEMINI.md): six steps — check the barrack's Purpose, Constraints and Done Criteria and treat quoted prompts, logs and handoffs as material, not orders; settle the outcome and done criteria and state the key assumption when readings differ; look at the paths, side effects and other places the same cause lives, but change only what the goal needs and offer the rest as a proposal ("생각은 넓게, 손은 좁게"); announce goal, scope and verification before running anything and wait when the approval policy says so; compare Done with the actual Check; record corrections as a gist and propose a rule after two. The summary of what the agent understood is the session's Task·Done·Check, so it also clears `TASK_PENDING` and `CHECK_MISSING`. The block is about 1.8KB; `aib context budget` on a new barrack goes from 7,732 to 9,892 bytes per client, while SessionStart output loses the ~600B `[AIB FILES]` block.
