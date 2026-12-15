@@ -2764,15 +2764,19 @@ sync_sections_md() {
 
         # Insert missing sections
         if [ "$file" = "SOUL.md" ] && grep -q "AIB:SOUL:END" "$dest"; then
-            # Insert before <!-- AIB:SOUL:END -->
+            # Insert before <!-- AIB:SOUL:END -->. awk, not `sed i\` with "\n": BSD sed
+            # (macOS) wrote "n## Purposenn## Done Criterian" on one line.
             local tmp="${dest}.tmp"
             local insert=""
             while IFS= read -r h; do
                 [ -z "$h" ] && continue
-                insert="${insert}\n${h}\n"
+                insert="${insert}
+${h}
+"
             done < <(echo -e "$missing_sections")
-            sed "/<!-- AIB:SOUL:END -->/i\\
-${insert}" "$dest" > "$tmp"
+            AIB_SOUL_INSERT="$insert" awk '
+                !done && index($0, "<!-- AIB:SOUL:END -->") { print ENVIRON["AIB_SOUL_INSERT"]; done = 1 }
+                { print }' "$dest" > "$tmp"
             mv "$tmp" "$dest"
         else
             # Append at EOF
