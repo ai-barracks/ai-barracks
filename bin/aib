@@ -108,6 +108,15 @@ if [ -f "$_AIB_HANDOFF_SH" ]; then
 else
     cmd_handoff() { echo "aib handoff unavailable: ${_AIB_HANDOFF_SH} missing (reinstall aib)" >&2; return 1; }
 fi
+# Recall at a new request (aib 1.10, experiment). Hooks stay silent without it.
+_AIB_RECALL_SH="$(dirname "$TEMPLATE_DIR")/scripts/recall.sh"
+if [ -f "$_AIB_RECALL_SH" ]; then
+    source "$_AIB_RECALL_SH"
+else
+    cmd_recall() { echo "aib recall unavailable: ${_AIB_RECALL_SH} missing (reinstall aib)" >&2; return 1; }
+    _aib_recall_enabled() { return 1; }
+    _aib_recall_hook_json() { return 0; }
+fi
 
 # --- Colors (stderr only for hooks — stdout is for LLM context) ---
 RED='\033[0;31m'
@@ -577,7 +586,7 @@ reap_dead_sidecars() {
         if [ -n "$dry" ]; then
             log_info "[gc] would reap dead sidecar: ${sid}"
         else
-            rm -f "sessions/.live/${sid}.status" "sessions/.live/${sid}.ack"
+            rm -f "sessions/.live/${sid}.status" "sessions/.live/${sid}.ack" "sessions/.live/${sid}.recall"
             _mark_interrupted "$sid"
         fi
     done
@@ -890,10 +899,14 @@ cmd_hook_event() {
         sid="$(cat sessions/.active 2>/dev/null)"
     fi
     [ -z "$sid" ] && return 0
-    local state reason
+    local state reason prompt_payload=""
     case "$event" in
         SessionStart)            state=working; reason=session_start ;;
-        UserPromptSubmit)        state=working; reason=prompt_submitted ;;
+        UserPromptSubmit)
+            state=working; reason=prompt_submitted
+            # 1.10 recall: the request is in the payload (a prompt over 256KB is skipped).
+            if [ "$client" = claude ] && [ ! -t 0 ] && _aib_recall_enabled; then prompt_payload="$(head -c 262144)"; fi
+            ;;
         PreToolUse|PostToolUse)  state=working; reason=tool_activity ;;
         PermissionRequest)       state=blocked; reason=approval_required ;;
         Notification)
@@ -912,6 +925,8 @@ cmd_hook_event() {
         *)                       return 0 ;;
     esac
     AIB_LIVE_CLIENT="$client" aib_live_write "$sid" "$state" "$event" "$reason" || true
+    # After the liveness write, so a slow or failed search never costs the state.
+    [ -z "$prompt_payload" ] || _aib_recall_hook_json "$client" "$sid" "$prompt_payload" 2>/dev/null || true
     return 0
 }
 
@@ -3188,6 +3203,7 @@ case "${1:-}" in
         esac
         ;;
     handoff) shift; cmd_handoff "$@" ;;
+    recall)  shift; cmd_recall "$@" ;;
     rules)
         shift
         case "${1:-}" in
@@ -3234,6 +3250,7 @@ case "${1:-}" in
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
+        echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
         echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"
@@ -3243,7 +3260,7 @@ case "${1:-}" in
         echo "  sync --dry-run --json [path]   What sync would create/update/keep, and the GROWTH.md policy"
         echo "  sync --growth-policy [path]    Switch GROWTH.md's correction rows to the 1.9.0 policy"
         echo "  barracks add <path> [--json]   Register an existing barrack (no project file changes)"
-        echo "  defaults get|set <key> [value] Personal defaults for new barracks (approval, claude_memory, recall)"
+        echo "  defaults get|set <key> [value] Personal defaults: approval, claude_memory (new barracks), recall (this Mac)"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"
         ;;

@@ -7,14 +7,16 @@
 #   aib sync [path] --dry-run --json      the same for sync, plus the GROWTH.md correction policy
 #   aib sync [path] --growth-policy       switch GROWTH.md's correction rows to the 1.9.0 policy
 #   aib barracks add <path> [--json]      register an existing barrack; no project file changes
-#   aib doctor --json                     clients, hooks, Claude auto memory, Codex memories
+#   aib doctor --json                     clients, hooks, Claude auto memory, Codex memories, recall
 #
 # The previews run the real init/sync file steps on a scratch copy of the files
 # they may touch, then compare: CommandCenter shows exactly what the CLI does.
 
 # --- Personal defaults: ~/.aib/defaults.json -------------------------------------
-# Used only as the first value for a barrack made on this machine; never written
-# into shared files by themselves, never applied to existing barracks.
+# approval and claude_memory: only the first value for a barrack made on this
+# machine; never written into shared files by themselves, never applied to
+# existing barracks. recall (1.10): a switch for this machine — every barrack, at
+# the next request (a personal experiment, not a barrack setting).
 _aib_defaults_file() { echo "${AIB_DEFAULTS:-$HOME/.aib/defaults.json}"; }
 
 _AIB_DEFAULT_KEYS="approval recall claude_memory"
@@ -65,12 +67,13 @@ cmd_defaults() {
             [ -n "$cur" ] || cur='{}'
             tmp="$(mktemp "$f.XXXXXX")" || return 1
             jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$cur" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
-            log_ok "$1=$2 (new barracks on this machine; existing ones keep theirs)" ;;
+            if [ "$1" = recall ]; then log_ok "recall=$2 (every barrack on this machine, from the next request)"
+            else log_ok "$1=$2 (new barracks on this machine; existing ones keep theirs)"; fi ;;
         -h|--help|*)
             echo "Usage: aib defaults get [key] [--json] | set <key> <value>"
             echo "  approval risky|all      실행 전 승인 (새 배럭의 agent.yaml approval)"
             echo "  claude_memory off|keep  새 배럭에서 Claude 자동 메모리 끄기/유지"
-            echo "  recall on|off           새 작업에 관련 기록 찾기 (aib 1.10 실험)"
+            echo "  recall on|off           새 요청마다 관련 기록 찾기 — 이 Mac의 모든 배럭, 바로 적용 (aib 1.10 실험, aib recall --help)"
             [ "$sub" = -h ] || [ "$sub" = --help ] ;;
     esac
 }
@@ -406,12 +409,13 @@ _aib_codex_memories_state() {
 }
 
 _aib_doctor_json() {
-    local claude codex cmem cmem_src mfile mbytes=0 xmem xmem_src hooks_claude=false hooks_codex=false
+    local claude codex cmem cmem_src mfile mbytes=0 xmem xmem_src hooks_claude=false hooks_codex=false rec=false rec_src=none
     claude="$(_aib_find_client claude 2>/dev/null || true)"
     codex="$(_aib_find_client codex 2>/dev/null || true)"
     read -r cmem cmem_src <<<"$(_aib_claude_memory_state .)"
     mfile="$(_aib_claude_memory_file . 2>/dev/null)" && mbytes=$(_aib_claude_memory_loaded_bytes "$mfile")
     read -r xmem xmem_src <<<"$(_aib_codex_memories_state)"
+    declare -F _aib_recall_state >/dev/null && read -r rec rec_src <<<"$(_aib_recall_state)"
     jq -e '[.hooks.SessionStart[]?.hooks[]?.command] | any(. == "aib hook start claude")' "${AIB_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}" >/dev/null 2>&1 && hooks_claude=true
     declare -F _aib_codex_user_hooks_file >/dev/null && _aib_codex_hooks_present "$(_aib_codex_user_hooks_file)" && hooks_codex=true
     jq -cn --arg aib "$AIB_VERSION" --arg aib_path "${SCRIPT_DIR:-}/aib" --arg jq "$(command -v jq)" \
@@ -420,14 +424,15 @@ _aib_doctor_json() {
         --argjson hc "$hooks_claude" --argjson hx "$hooks_codex" \
         --argjson cmem "$cmem" --arg cmem_src "$cmem_src" --arg mfile "$mfile" --argjson mbytes "$mbytes" \
         --argjson barrack "$([ -f agent.yaml ] && echo true || echo false)" \
-        --argjson xmem "$xmem" --arg xmem_src "$xmem_src" '
+        --argjson xmem "$xmem" --arg xmem_src "$xmem_src" --argjson rec "$rec" --arg rec_src "$rec_src" '
         {schema: 1, aib: {version: $aib, path: $aib_path}, jq: $jq,
          clients: {claude: (if $claude == "" then null else {path: $claude, version: $claude_v} end),
                    codex: (if $codex == "" then null else {path: $codex, version: $codex_v} end)},
          hooks: {claude: $hc, codex: $hx, codex_trust: "unknown — trust once in Codex: /hooks"},
          claude_auto_memory: {enabled: $cmem, source: $cmem_src, barrack: $barrack,
                               memory_md: $mfile, loaded_bytes: $mbytes},
-         codex_memories: {enabled: $xmem, source: $xmem_src}}'
+         codex_memories: {enabled: $xmem, source: $xmem_src},
+         recall: {enabled: $rec, source: $rec_src}}'
 }
 
 _aib_doctor_memory_text() {
@@ -446,4 +451,9 @@ _aib_doctor_memory_text() {
     read -r xmem xsrc <<<"$(_aib_codex_memories_state)"
     if [ "$xmem" = true ]; then log_warn "Codex memories: on ($xsrc) — shared by every barrack on this machine"
     else log_ok "Codex memories: off ($xsrc)"; fi
+    if declare -F _aib_recall_state >/dev/null; then
+        read -r xmem xsrc <<<"$(_aib_recall_state)"
+        if [ "$xmem" = true ]; then log_info "Recall at a new request: on ($xsrc; experiment — aib recall stats)"
+        else log_info "Recall at a new request: off ($xsrc; experiment — aib defaults set recall on)"; fi
+    fi
 }

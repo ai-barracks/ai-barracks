@@ -2,7 +2,7 @@
 # handoff-rank.pl — rank Markdown bullets of a barrack against a query (aib 1.7.0).
 #
 #   perl handoff-rank.pl --query TEXT [--aliases FILE] [--limit N] [--per-group M]
-#                        [--flat] [--exclude PATH]... -- FILE...
+#                        [--flat] [--exclude PATH]... [--sessions-sections A|B] -- FILE...
 #   perl handoff-rank.pl --dump -- FILE...   (every chunk's id and content hash, no scoring)
 #   perl handoff-rank.pl --summary SESSION.md (Task, last 5 Log, Decisions, Blockers, Retries, Corrections)
 #
@@ -21,7 +21,8 @@ use Unicode::Normalize qw(NFC);
 use JSON::PP ();
 use Digest::SHA qw(sha1_hex);
 
-my %OPT = (query => '', aliases => '', limit => 5, per_group => 3, flat => 0, dump => 0, exclude => {});
+my %OPT = (query => '', aliases => '', limit => 5, per_group => 3, flat => 0, dump => 0, exclude => {},
+           sections => 'Decisions|Retries|Blockers');
 
 sub dec_text { my $s = decode('UTF-8', $_[0] // '', FB_DEFAULT); $s =~ s/^\x{FEFF}//; return NFC($s) }
 sub dec_path { my $p = decode('UTF-8', $_[0] // '', FB_DEFAULT); $p =~ s{^\./}{}; return $p }
@@ -41,6 +42,7 @@ sub parse_args {
         elsif ($x eq '--dump')      { $OPT{dump} = 1 }
         elsif ($x eq '--summary')   { $OPT{summary} = shift(@a) // '' }
         elsif ($x eq '--exclude')   { $OPT{exclude}{ dec_path(shift @a) } = 1 }
+        elsif ($x eq '--sessions-sections') { $OPT{sections} = shift(@a) // ''; die_usage('bad --sessions-sections') unless $OPT{sections} =~ /^\w+(?:\|\w+)*$/ }
         else                        { die_usage("unknown argument: $x") }
     }
     return @files;
@@ -102,7 +104,10 @@ sub kind_of {
     return 'other';
 }
 sub is_session_name { return $_[0] =~ m{(?:^|/)[a-z]+-\d{8}-\d{4,6}(?:-[0-9a-f]{8})?\.md$} }
-sub section_ok { my ($kind, $h2) = @_; return $kind ne 'session' || $h2 =~ /^(?:Decisions|Retries|Blockers)\b/ }
+# Session files: only these H2 sections (aib recall, 1.10, adds Corrections).
+# %OPT is this file's lexical: a script that `require`s it sets options here.
+sub set_option { $OPT{ $_[0] } = $_[1] }
+sub section_ok { my ($kind, $h2) = @_; return $kind ne 'session' || $h2 =~ /^(?:$OPT{sections})\b/ }
 sub first_date { my ($s) = @_; return ($s // '') =~ /(\d{4}-\d{2}-\d{2})/ ? $1 : '' }
 
 # Bullets of one file: {line, text, h1, h2, h2date, parent}. Skips fenced code and

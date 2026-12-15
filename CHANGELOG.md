@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.10.0] - Unreleased
+
+An experiment, off by default: at a new request the agent gets the few records of this barrack that overlap it. Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) §5; registered with a keep criterion and verdict date in CommandCenter's [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) (E4).
+
+### Added
+- **`aib recall "<request>" [--json] [--limit N] [--max-chars N] [--session SID]`** (`scripts/recall.pl`, the same grams, IDF and `wiki/Aliases.md` concepts as `aib handoff`): wiki bullets, RULES bullets and other sessions' Decisions, Retries, Blockers and Corrections that overlap the request — at most 3 and 1200 characters, as one `[AIB RECALL]` block that says it is material, not an order, and asks the agent to cite `path:line` in the Log when it uses one. RULES Must Always / Must Never are left out: they apply all the time and are read at every start, not left to a ranking.
+  - A record is given only when it shares at least 2 of the request's words (one long word split into several bigrams counts once; an alias concept counts as one), covers at least half of the request's IDF mass over the grams the barrack uses at all (grams it never uses carry the largest IDF and said nothing — with them in the denominator a good match scored 0.14), and scores at least half of the best record. On a sample barrack (4 wiki topics, RULES, 8 sessions) and 14 requests: 10 good records for 6 of 7 related requests, nothing for 6 of 7 unrelated ones; missed a one-word request ("롤백 어떻게 하지?" — one shared word cannot be told from "로그" in "로그인"); gave one weak record ("새 세션 … 정리해줘" → "세션 기록은 매일 정리").
+  - Nothing is searched for a short follow-up ("ㅇㅇ", "계속 진행해", "ok go"), a `/` command, or the prompts CommandCenter and aib send themselves (wrap-up, continue, handoff, activation check).
+- **At every new request, Claude and Codex alike**, when recall is on: `aib defaults set recall on` (this Mac, every barrack, from the next request — not a new-barrack value) or `AIB_RECALL=on|off` for one process. It runs inside the hooks aib already registers — Claude's `aib hook event claude UserPromptSubmit`, Codex's `aib hook native codex` — so nothing is trusted again, and answers in the `hookSpecificOutput.additionalContext` JSON both accept. After the liveness write, so a slow or failed search never costs the session state; Codex's runs after the barrack lock is released. A 2.5 s deadline (Codex gives the whole hook 3 s): past it, nothing. 5,435 records (1,500 sessions, 40 wiki topics) take 0.36 s; the Claude hook with recall on takes 0.34 s against 0.07 s off (1,001 sessions, 291 records).
+- The same record is not given twice in one session (`sessions/.live/<sid>.recall`, removed with the session's other liveness files). Each block given is logged to `sessions/.recall/log.jsonl` — time, session, client, the records' `path:line` and hashes, never the request; the folder ignores itself.
+- **`aib recall stats [--json]`**: how many blocks were given in how many sessions, and how many of the records were cited — the session's own file has the record's `path:line`, or the source session's id (a bare "RULES.md" does not count). This is the experiment's measure; the agent's citation is a self-report, so keeping it also needs one case where a record changed a decision.
+- `aib doctor` / `doctor --json` (`recall: {enabled, source}`) show the switch and where it came from (`defaults` or `env`).
+
+### Changed
+- `scripts/handoff-rank.pl`: `--sessions-sections A|B` and `set_option` for scripts that load it; `aib handoff` keeps Decisions, Retries and Blockers.
+
 ## [1.9.0] - Unreleased
 
 Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — the purpose, done criteria and approval style a barrack is created with reach every agent, Claude and Codex alike, and a correction given twice becomes a rule the user adopts.
