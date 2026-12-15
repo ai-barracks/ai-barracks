@@ -1,4 +1,4 @@
-<!-- AIB:OWNERSHIP — [AUTO-GROW] 에이전트가 Learned 섹션에 규칙을 자동 추가합니다. 사용자도 Must Always/Never에 직접 추가 가능. -->
+<!-- AIB:OWNERSHIP — [AUTO-GROW] Learned: 에이전트가 반복 실패에서 배운 규칙과 사용자가 채택한 교정 규칙(aib rules adopt). Must Always/Never는 사용자가 정합니다. -->
 # Rules
 
 > 에이전트가 따라야 할 행동 규칙. 사용자가 직접 추가하거나, 에이전트가 실수에서 학습하여 자동 추가한다.
@@ -11,5 +11,5 @@
 <!-- 절대 하면 안 되는 것 -->
 
 ## Learned
-<!-- 에이전트가 세션 중 학습하여 자동 추가한 규칙 -->
+<!-- 반복 실패에서 배운 규칙, 두 번 받은 교정 중 사용자가 채택한 규칙 -->
 <!-- Format: - [YYYY-MM-DD] <규칙> — source: <세션 ID 또는 사유> -->

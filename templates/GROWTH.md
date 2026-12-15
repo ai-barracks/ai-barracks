@@ -11,16 +11,16 @@
 | 세션 중 이벤트 | 기록 위치 | 예시 |
 |---------------|-----------|------|
 | 새 사실/아키텍처 결정 발견 | `wiki/topics/` | 배포 순서, API 동작, 디버깅 패턴 |
-| 사용자가 행동 교정 ("그렇게 하지 마") | `RULES.md` Must Always/Never | "파일 수정 전 반드시 재읽기" |
+| 사용자의 교정 ("그렇게 하지 마") | `sessions/{id}.md` § Corrections (조건/행동 요지) | "조건: 고객용 릴리스 노트 / 행동: 사용자에게 보이는 변경만" |
 | 실수/실패 패턴 발견 | `RULES.md` Learned | "sed 멱등성 문제 → awk 사용" |
-| 같은 지시 2회 이상 반복 | `RULES.md` Learned | 반복되는 건 규칙으로 고착 |
+| 같은 취지의 독립된 교정 2회, 또는 "앞으로 항상·절대" | 규칙 제안 → 사용자가 채택하면 `RULES.md` Learned (Must Always/Never는 사용자) | `aib rules candidates`가 세션을 넘는 반복을 찾는다 |
 | 정체성 관련 패턴 (3회+ 같은 영역 작업) | `sessions/{id}.md` § Identity Suggestions | "Expertise에 X 추가 제안" |
 | 실패/오류 발생 | `sessions/{id}.md` § Retries | 실패 내용, 원인 분석, 수정 시도, 결과 |
 | 같은 오류 2회 반복 | `RULES.md` Learned | "X 시 Y 확인 필수" 패턴화 |
 
 **NOT growth-worthy** — 기록하지 않을 것:
 - 단순 git commit, 오타 수정, 파일 이름 변경
-- 일회성 사용자 선호 (session log에만)
+- 일회성 사용자 선호 (교정이면 `## Corrections`에 요지만 — 반복되면 그때 규칙 후보)
 - 이미 wiki에 있는 내용의 반복
 
 ## End-of-Session Audit
@@ -44,7 +44,7 @@
 
 ## RULES.md 관리
 
-- **추가 기준**: 재발 방지 가치가 있는 것만. 일회성 선호는 session log에.
+- **추가 기준**: 재발 방지 가치가 있는 것만. 일회성 선호는 session log에. 교정에서 나온 규칙은 사용자가 채택한 것만.
 - **비대화 방지**: 사용자가 주기적으로 리뷰하여 중복 제거, 오래된 규칙 정리.
 - **형식**: `- [YYYY-MM-DD] <규칙> — source: <세션 ID>`
 

@@ -74,7 +74,8 @@ _aib_codex_install_user_hooks() {
 }
 
 cmd_hook_native_codex() (
-    # All output except SessionStart JSON context and Stop JSON is intentionally empty.
+    # All output except SessionStart JSON context, Stop JSON and (recall on) the
+    # UserPromptSubmit JSON context is intentionally empty.
     local payload event native sid wrapped=false i tmp state
     payload=$(head -c 65536)
     event=$(printf '%s' "$payload" | jq -er '.hook_event_name | select(type=="string")' 2>/dev/null) || exit 0
@@ -119,7 +120,14 @@ cmd_hook_native_codex() (
             # Codex's JSON form (issue #30: plain text starting with "[" was
             # parsed as JSON and the hook marked failed).
             local context
+            # 1.8.1: the same remediation as Claude's hook start — verdicts for ended
+            # sessions nobody checked, then their violations and the last blockers.
+            # 1.9.0: plus the approval policy line (agent.yaml `approval`).
             context="$(printf '[AIB SESSION] Your session file: %s/%s\nUpdate Task, Log, Decisions and Blockers during meaningful work. Do not use shared sessions/.active for identity.\n' "$(pwd -P)" "$ctx"
+                       _aib_policy_line . 2>/dev/null || true
+                       _aib_catchup_checks "$sid" 2>/dev/null || true
+                       _aib_remediation_report "$sid" 2>/dev/null || true
+                       _aib_repeat_report 2>/dev/null || true
                        _aib_seal_report || true)"
             jq -cn --arg c "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
             state=working ;;
@@ -131,6 +139,9 @@ cmd_hook_native_codex() (
                 mv "$tmp" SESSIONS.md
                 _sed_inplace "$ctx" -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
                     -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/"
+                # 1.8.1: Codex sessions get the end-of-session checks too (read-only;
+                # the next SessionStart catches up if this hook is cut short).
+                _aib_record_verdict "$sid" force 2>/dev/null || true
                 _aib_seal_write "$sid" || true
             fi
             state=done ;;
@@ -142,4 +153,11 @@ cmd_hook_native_codex() (
     esac
     [ -f "$ctx" ] || exit 0
     AIB_LIVE_CLIENT=codex aib_live_write "$sid" "$state" "$event" native_hook || true
+    # 1.10 recall at a new request: outside the barrack lock (it only reads, and may
+    # take a moment in a large barrack), as JSON (issue #30: Codex reads stdout as JSON).
+    if [ "$event" = UserPromptSubmit ] && _aib_recall_enabled; then
+        rmdir "$lock" 2>/dev/null || true
+        trap - EXIT
+        _aib_recall_hook_json codex "$sid" "$payload" 2>/dev/null || true
+    fi
 )

@@ -67,6 +67,9 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 | 🔄 **Cross-CLI Handoff** | Claude/Codex가 같은 배럭을 공유. 이어받을 때 이전 세션 요약과 **같은 배럭의 관련 근거**(다른 시점의 결정·실패·반례)를 골라 넘김 (`aib handoff`, v1.7) |
 | 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7). RULES.md 상한(기본 32KB)을 넘으면 검토가 가장 오래된 규칙부터 은퇴 후보로 보여 줌 (v1.8) |
 | ✅ **Done·Check** | 세션마다 끝의 정의(Done)와 확인 방법·결과(Check)를 두 줄로 — 결과가 없으면 `CHECK_MISSING` 경고(차단 안 함). 결과는 자기 신고라 증거 요지를 함께 적음 (v1.8) |
+| 🧭 **작업 방식** | 배럭을 만들 때 정한 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽이 와도 매 세션 이어짐 — "새 작업을 받을 때" 6단계, `[AIB POLICY]`, `approval: all`이면 Claude는 plan mode (v1.9) |
+| 🔁 **반복 교정 → 규칙** | 서로 다른 두 세션에서 받은 같은 취지의 교정이 규칙 후보가 되고, 사용자가 근거를 보고 채택 (`aib rules candidates\|adopt\|dismiss`, `[AIB REPEAT]`, v1.9) |
+| 🔎 **관련 기록 찾기** | 새 요청마다 말이 겹치는 이 배럭의 기록을 최대 3개 참고로 줌 (`aib recall`, v1.10 실험, 기본 끔) |
 | 🎣 **Hook 기반 자동화** | LLM이 프로토콜을 잊어도 시스템은 정상 동작. 세션 등록/정리/요약 전부 자동 |
 | 🧪 **불변식 강제** | 세션 종료 시 위반 자동 감지 → 다음 세션에 remediation 주입 |
 | 📖 **Karpathy LLM-Wiki** | Index만 로딩, 필요한 토픽만 선택 로드 — 토큰 경제성 |
@@ -87,6 +90,8 @@ brew install ai-barracks/ai-barracks/ai-barracks
 # 2. 배럭 초기화 (CLI hook 자동 설정)
 cd ~/my-project
 aib init
+# 목적·완료 기준·실행 전 승인을 함께 (v1.9) — 아래 "배럭의 작업 방식"
+# aib init . --purpose "데이터 파이프라인 운영" --done "쿼리 결과를 실제로 확인했다" --approval all
 
 # 3. 평소처럼 CLI 실행 — hook이 알아서 처리
 claude
@@ -161,12 +166,14 @@ your-barrack/
 ├── RULES.md         ← 행동 규칙 (상한 기본 32KB)   [AUTO-GROW]
 ├── RULES.archive.md ← 은퇴한 규칙 원문·사유 (선택, 매 세션 읽지 않음)
 ├── GROWTH.md        ← 성장 트리거                 [USER-OWNED]
-├── agent.yaml       ← 배럭 메타데이터 (GitAgent 호환)
+├── agent.yaml       ← 배럭 메타데이터 (GitAgent 호환), approval: risky|all (v1.9)
 ├── SESSIONS.md      ← 활성 세션 인덱스            [SYSTEM, gitignored]
 ├── sessions/
 │   ├── .active
 │   ├── .seals/      ← 종료 세션 봉인 (sha256)      [SYSTEM]
 │   ├── .handoff/    ← 인계 파일·선택 기록 (aib handoff)  [SYSTEM, gitignored]
+│   ├── .rules-review/ ← 규칙 후보 기각·넘기기 기록 (이 맥)  [SYSTEM, gitignored]
+│   ├── .recall/     ← 관련 기록을 준 기록 (요청 문장 없음, v1.10)  [SYSTEM, gitignored]
 │   └── claude-20260418-1430.md                   [RECORD, 영구 보존]
 ├── wiki/
 │   ├── Index.md     ← 토픽 카탈로그 (크기는 `aib context budget`으로 확인)
@@ -222,6 +229,7 @@ your-barrack/
    - `GROWTH_MISSING` — 의미있는 작업이 있으나 지식 추출이 비어있음
    - `UNRESOLVED_BLOCKERS` — 해소 안 된 블로커
    - macOS에서는 1.7.2 전까지 이 검사들이 BSD sed 오류로 섹션을 늘 비어 있다고 읽었습니다(`GROWTH_MISSING`이 거의 매번 뜨고, Blockers 이월은 한 번도 되지 않음). 1.7.2부터 섹션을 awk로 읽고, 읽지 못한 섹션은 판정하지 않고 경고합니다.
+   - 1.8.1 전까지 이 검사는 Claude의 `hook end`에서만 돌았습니다. Codex(네이티브 hook과 `aib start` 래퍼)는 세션을 닫고 봉인만 해서 검사도, 다음 세션의 remediation 주입도 없었습니다. 1.8.1부터 검사는 세션 파일을 건드리지 않는 판정 하나로 모든 경로(Claude `hook end`, Codex SessionEnd, 래퍼 종료)가 한 번씩 기록하고, 아무도 검사하지 않은 종료 세션은 다음 SessionStart(Claude·Codex)가 따라잡습니다(최대 5개, `AIB_CATCHUP_SINCE` 이후).
 2. **위반을 `.violations` 파일로 영구 기록**
 3. **다음 세션 시작 시 LLM 컨텍스트에 자동 주입** (remediation injection)
 4. LLM이 이전 실수를 알고 작업 시작 → 재발 방지
@@ -273,6 +281,7 @@ aib archive prune --older-than N # N일 지난 보관본 삭제 (기록 남김).
 `cleanup_stale`이 살아있는 세션을 last_update timestamp만 보고 `interrupted`로 오마킹하던 문제를 **프로세스 liveness**로 해결합니다:
 
 - SessionStart/UserPromptSubmit/PreToolUse/Notification/Stop hook이 `sessions/.live/<id>.status` sidecar를 atomic(temp+rename)하게 기록 — `state` + `pid` + `lstart`(프로세스 시작시각).
+- Claude가 계획 승인(`ExitPlanMode`)이나 질문 답(`AskUserQuestion`)을 기다리면 권한 확인과 같은 `blocked`로 기록한다(v1.10, `reason: plan_approval` / `question`).
 - `cleanup_stale`은 각 세션을 `kill -0`로 확인: **살아있으면 2h 초과해도 보존**(거짓 정리 방지), 죽었으면 즉시 정리, sidecar 없으면 기존 시간규칙으로 폴백. `lstart` 문자열 비교로 PID 재사용도 방어.
 - `aib sessions state <id> [--json]` — 세션의 effective 상태 조회: `working` / `working_stale` / `blocked` / `crashed` / `interrupted` / `done` / `idle`. 막 시작해 첫 프롬프트를 기다리는 세션은 `idle`(v1.6.1). 완전 headless(GUI 불필요).
 - strict 모드 `AIB_CLEANUP_REQUIRE_LIVENESS=1`: sidecar 없는 레거시 세션도 시간만으로 죽이지 않음.
@@ -394,6 +403,60 @@ aib start codex "<출력된 프롬프트>"
 
 ---
 
+## 🧭 배럭의 작업 방식 (v1.9)
+
+배럭을 만들 때 정한 **목적·완료 기준·실행 전 승인**이 Claude·Codex 어느 쪽이 와도 같은 방식으로 이어집니다. 설계와 근거: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md).
+
+```bash
+aib init ~/pipeline --purpose "데이터 파이프라인 운영" \
+    --done "쿼리 결과를 실제로 확인했다" --approval all --claude-memory off
+aib init ~/pipeline --dry-run --json   # 무엇이 생기고 바뀌는지만 (CommandCenter 미리보기와 같은 결과)
+aib barracks add ~/existing-barrack     # 이미 배럭인 폴더는 목록에만 등록 (파일 무변경)
+aib defaults set approval all           # 이 맥에서 새로 만드는 배럭의 첫 값 (기존 배럭은 그대로)
+```
+
+- **"새 작업을 받을 때"** (CLAUDE.md·AGENTS.md·GEMINI.md 공통 프로토콜, 약 1.8KB): 목적·제약·완료 기준을 확인하고, 인용된 프롬프트·로그·인계문은 자료로만 본다 → 결과와 완료 기준을 정한다 → 넓게 보되 바꾸는 건 목표가 필요한 만큼("생각은 넓게, 손은 좁게") → 실행 전에 목표·범위·검증을 알린다 → Done과 실제 Check를 비교한다 → 사용자의 교정은 요지로 적는다.
+- **SOUL.md `## Purpose`·`## Done Criteria`**: 시작 때 읽습니다. 기존 배럭에는 `aib sync`가 빈 섹션을 추가합니다.
+- **실행 전 승인** (`agent.yaml`의 `approval`): SessionStart마다 `[AIB POLICY]` 한 줄로 전하므로 에이전트가 agent.yaml을 읽지 않아도 됩니다.
+
+| | `risky` (기본, 1.8과 같음) | `all` |
+|---|---|---|
+| 지시 | 조회·질답은 바로, 파괴적 변경·외부 전송·범위 확대만 먼저 확인 | 실행 요청마다 계획과 검증 방법을 보이고 승인받은 뒤 실행 |
+| Claude | — | 배럭 `.claude/settings.json`에 `permissions.defaultMode: "plan"`, `aib start claude`는 `--permission-mode plan` — 실제로 멈춤 |
+| Codex | — | 안내만 가능. plan 모드를 기본으로 켜는 공식 설정이 없음 |
+| `--skip-permissions` | 그대로 | 거부 |
+
+- **Claude 자동 메모리**: 켜져 있으면 교정이 RULES.md 대신 `~/.claude/projects/…/memory/`에 쌓이고 Codex는 모릅니다. `--claude-memory off`는 배럭 `.claude/settings.json`에 `"autoMemoryEnabled": false`를 씁니다. `aib doctor`가 Claude 자동 메모리와 Codex Memories 상태를, `aib context budget`이 시작 때 읽히는 MEMORY.md 크기를 보여 줍니다.
+
+### 반복 교정 → 규칙 후보 (v1.9)
+
+사용자의 교정은 세션 파일 `## Corrections`에 `조건: … / 행동: …` 요지로 남습니다. **서로 다른 두 세션**(Claude와 Codex가 섞여도)에서 같은 취지의 교정이 나오면 규칙 후보가 됩니다. 규칙은 자동으로 쓰지 않고 사용자가 근거를 보고 채택합니다.
+
+```bash
+aib rules candidates                       # 근거(날짜·클라이언트·세션·요지), 비슷한 기존 규칙, 종류
+aib rules adopt c80089e24 --text "커밋 전: 테스트를 돌리고 결과를 확인한다"
+# → RULES.md ## Learned 끝: - [2026-12-14] 커밋 전: … — source: claude-…, codex-…
+aib rules dismiss <id> --once              # 이번만 넘기기 (--reject: 비슷한 후보도 다시 안 띄움)
+```
+
+- 종류: `repeat`, `ineffective`(비슷한 규칙이 이미 있는데 또 나옴 — 규칙을 더하기 전에 왜인지 본다), `conflict`(반대 방향 — 합치지 않고 사용자가 정리).
+- 다음 SessionStart가 `[AIB REPEAT]` 최대 두 줄로 알리고, 에이전트가 사용자에게 묻습니다. 채택은 600바이트·RULES 상한을 넘으면 멈추고, Must Always/Never는 건드리지 않습니다.
+- 말이 겹쳐야 찾습니다. 겹치는 말 없이 바꿔 말한 교정은 세션의 에이전트가 프로토콜 6단계로 보완합니다.
+
+### 새 요청마다 관련 기록 찾기 (v1.10, 실험 · 기본 끔)
+
+```bash
+aib defaults set recall on       # 이 맥의 모든 배럭, 다음 요청부터 (AIB_RECALL=on|off가 우선)
+aib recall "스테이징에 배포하려는데 마이그레이션 먼저 확인해줘"
+aib recall stats                 # 준 기록 중 그 세션에서 인용된 비율
+```
+
+- 새 요청이 들어오면(UserPromptSubmit — Claude·Codex 모두 이미 등록된 hook 안에서 돌아 다시 신뢰할 것이 없음) 요청과 말이 겹치는 wiki·RULES(Must Always/Never 제외)·다른 세션의 Decisions·Retries·Blockers·Corrections를 최대 3개·1200자의 `[AIB RECALL]` 블록으로 줍니다. 참고 자료이지 지시가 아니라고 함께 적습니다.
+- 짧은 후속 지시("ㅇㅇ", "계속 진행해"), `/` 명령, CommandCenter·aib가 보내는 고정 문장은 건너뛰고, 같은 세션에 같은 기록은 두 번 주지 않습니다. 겹치는 말이 적으면 아무것도 주지 않습니다(한 단어만 겹치는 요청은 놓침). 2.5초 안에 못 찾으면 주지 않습니다.
+- 요청 문장은 남기지 않고 무엇을 줬는지만 `sessions/.recall/log.jsonl`에 남깁니다. 유지 기준과 판정일은 CommandCenter의 [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) E4에 있습니다.
+
+---
+
 ## 🌐 Barrack Registry
 
 여러 프로젝트를 각각의 배럭으로 독립 관리할 수 있습니다. `~/.aib/barracks.json`에 글로벌 등록됩니다:
@@ -456,8 +519,8 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 
 | 파일 | 용도 | 비고 |
 |------|------|------|
-| `SOUL.md` | 에이전트 정체성 (전문성, 성격, 가치관) | `aib init` 후 반드시 커스터마이징 |
-| `agent.yaml` | 배럭 메타데이터 (이름, 설명, 모델) | description이 Slack 라우팅 정확도 결정 |
+| `SOUL.md` | 에이전트 정체성 (전문성, 성격, 가치관), 목적(Purpose)·완료 기준(Done Criteria) (v1.9) | `aib init --purpose … --done …`으로 채우거나 직접 수정 |
+| `agent.yaml` | 배럭 메타데이터 (이름, 설명, 모델), 실행 전 승인 `approval: risky\|all` (v1.9) | description이 Slack 라우팅 정확도 결정 |
 | `GROWTH.md` | 지식 성장 기준 | 기본값 동작, 도메인 특화 시 토픽 예시 추가 |
 | `skills/<slug>/SKILL.md` | 스킬 정의 (frontmatter: name/description/aib_version/upstream) | council seed는 `aib sync`로 자동 배포 (`AUTO-GROW`) |
 
@@ -468,7 +531,11 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | Command | Description |
 |---------|-------------|
 | `aib init [path]` | 배럭 초기화 + hook 자동 설정 |
-| `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작 |
+| `aib init [path] --purpose T --done T… --approval risky\|all --claude-memory off\|keep` | 목적·완료 기준(SOUL.md), 실행 전 승인(agent.yaml, `all`이면 Claude plan mode), Claude 자동 메모리 (v1.9) |
+| `aib init [path] --dry-run [--json]` | init이 만들고 바꿀 것만 보여 줌 — 실제 단계를 임시 사본에서 돌려 비교 (v1.9) |
+| `aib barracks add <path> [--json]` | 이미 배럭인 폴더를 목록에만 등록, 프로젝트 파일 무변경 (v1.9) |
+| `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치 (v1.9, recall은 v1.10) |
+| `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9) |
 | `aib status` | 활성 세션 + wiki 통계 |
 | `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
 | `aib sessions clean [--dry-run]` | 빈 세션 파일 정리 |
@@ -478,14 +545,18 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib archive backfill\|status\|show\|verify\|prune` | Claude 전사본 보관 관리 (v1.6.0) — 구출, 상태, digest 조회, 기한 삭제 |
 | `aib barracks [list\|remove\|route\|refresh]` | 글로벌 배럭 관리 |
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
+| `aib sync --dry-run --json [path]` / `--growth-policy` | sync가 만들고 바꿀 것과 GROWTH.md 교정 정책 갱신 여부 / 갱신 (v1.9) |
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
 | `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
+| `aib rules candidates [--json]` | 두 세션에서 받은 교정 → 규칙 후보 (근거, 비슷한 규칙, repeat·ineffective·conflict) (v1.9) |
+| `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
+| `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
 | `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
-| `aib doctor` | aib·claude·codex 경로와 버전, 중복 설치, hook 상태, 최신 aib 여부 (v1.6.2), Homebrew tap 사본·옛 tap (v1.6.3) |
+| `aib doctor` | aib·claude·codex 경로와 버전, 중복 설치, hook 상태, 최신 aib 여부 (v1.6.2), Homebrew tap 사본·옛 tap (v1.6.3), Claude 자동 메모리·Codex Memories (v1.9), 관련 기록 찾기 (v1.10). `--json`은 CommandCenter 첫 실행 화면용 (v1.9) |
 | `aib install <claude\|codex>` | 없는 에이전트 CLI를 공식 방법으로 설치(묻고 진행) (v1.6.2) |
 | `aib update` | 새 aib가 나왔으면 Homebrew로 업데이트(묻고 진행, tap 갱신 포함) (v1.6.2), 설치된 버전 확인 (v1.6.3) |
 | `aib hooks codex install [--user\|path]` | Codex hook 설치 — `--user`는 모든 배럭(전역), path는 그 프로젝트만 |
@@ -527,6 +598,8 @@ $ aib skills doctor
 | Codex | `--dangerously-bypass-approvals-and-sandbox` | 자동 실행 모드 (Codex CLI ≥ 0.128: 구 `--full-auto`는 거부됨) |
 
 > ⚠️ **주의**: 신뢰할 수 없는 환경이나 프로덕션에서는 사용하지 마세요. 모든 tool call이 확인 없이 실행됩니다.
+
+`agent.yaml`이 `approval: all`(모든 실행 요청 전 승인)인 배럭에서는 클라이언트와 상관없이 거부합니다(v1.9).
 
 ---
 
@@ -653,6 +726,7 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
 - ⬆️ 앱 안 업데이트(CC 2.2.0+)와 **aib 업데이트 알림**(CC 2.2.1+): 새 aib가 나오면 사이드바 aib 버전 아래 버튼 → 터미널 칸에서 `aib update`
+- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6 — 출시 전, aib 1.10.0): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
 
 **CC가 쓰는 aib 기능**: 에이전트는 `aib start <client>`로 띄우고(CC 2.2.1부터 사용자의 터미널과 같은 PATH로 — 앱이 터미널과 다른 claude를 쓰거나 못 찾던 문제 해결, claude·codex가 없으면 aib 1.6.2가 그 칸에서 설치를 물음), History의 Continue는 CC 2.3.0부터 `aib handoff --json`으로 근거를 보여 준 뒤 `--write`로 만든 인계 파일을 가리키는 프롬프트로 띄우며, 상태(작업 중·입력 대기·완료)는 hook이 쓰는 `sessions/.live/` sidecar로 봅니다. Codex 상태는 Codex hook이 설치되고(`aib init`/`aib sync`가 전역으로 설치, v1.6.2) Codex `/hooks`에서 한 번 신뢰된 뒤에 보입니다. 터미널을 X로 바로 닫으면 aib의 SessionEnd hook(Claude)·래퍼(Codex)가 세션 기록(SESSIONS.md·Status·Ended·봉인)은 닫지만, 에이전트가 하는 Growth Audit은 빠집니다 — 이때는 다음 세션 시작 때 `[AIB VIOLATION]`/"no Wiki Extractions" 안내로 사후 정리를 요청합니다.
 

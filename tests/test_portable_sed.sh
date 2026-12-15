@@ -26,6 +26,16 @@ if grep -n "sed -i ''" "$AIB_BIN" >/dev/null 2>&1; then
 fi
 pass "no BSD-only in-place sed remains in bin/aib"
 
+# ---------- regression guard: no GNU-only sed insert/append text ----------
+# BSD sed (macOS) does not turn "\n" in i\/a\ text into a newline: aib sync wrote
+# "n## Purposenn## Done Criterian" into SOUL.md (1.9.0, caught by macOS CI).
+if grep -nE '/[ia]\\\\$' "$AIB_BIN" "${SCRIPT_DIR}"/../scripts/*.sh >/dev/null 2>&1; then
+  echo "FAIL: sed insert/append text (GNU-only escapes) remains:"
+  grep -nE '/[ia]\\\\$' "$AIB_BIN" "${SCRIPT_DIR}"/../scripts/*.sh
+  exit 1
+fi
+pass "no sed i\\ or a\\ text in bin/aib or scripts"
+
 # ---------- _sed_inplace: single expression ----------
 printf 'foo\nbar\n' > f.txt
 _sed_inplace f.txt -e 's/foo/FOO/'

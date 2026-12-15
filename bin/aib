@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.8.0"
+AIB_VERSION="1.10.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -88,12 +88,34 @@ if [ -f "$_AIB_DIET_SH" ]; then
 else
     cmd_context_budget() { echo "context budget unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
     cmd_rules_check() { echo "rules check unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_candidates() { echo "rules candidates unavailable: ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_rules_adopt() { cmd_rules_candidates; }
+    cmd_rules_dismiss() { cmd_rules_candidates; }
+    _aib_repeat_report() { return 0; }
+fi
+# Making and adding barracks (aib 1.9.0): defaults, init options and previews,
+# sync preview, barracks add, doctor --json. Plain `aib init` works without it.
+_AIB_SETUP_SH="$(dirname "$TEMPLATE_DIR")/scripts/barrack-setup.sh"
+if [ -f "$_AIB_SETUP_SH" ]; then
+    source "$_AIB_SETUP_SH"
+else
+    cmd_defaults() { echo "aib defaults unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)" >&2; return 1; }
+    cmd_barracks_add() { cmd_defaults; }
 fi
 _AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
 if [ -f "$_AIB_HANDOFF_SH" ]; then
     source "$_AIB_HANDOFF_SH"
 else
     cmd_handoff() { echo "aib handoff unavailable: ${_AIB_HANDOFF_SH} missing (reinstall aib)" >&2; return 1; }
+fi
+# Recall at a new request (aib 1.10, experiment). Hooks stay silent without it.
+_AIB_RECALL_SH="$(dirname "$TEMPLATE_DIR")/scripts/recall.sh"
+if [ -f "$_AIB_RECALL_SH" ]; then
+    source "$_AIB_RECALL_SH"
+else
+    cmd_recall() { echo "aib recall unavailable: ${_AIB_RECALL_SH} missing (reinstall aib)" >&2; return 1; }
+    _aib_recall_enabled() { return 1; }
+    _aib_recall_hook_json() { return 0; }
 fi
 
 # --- Colors (stderr only for hooks — stdout is for LLM context) ---
@@ -564,7 +586,7 @@ reap_dead_sidecars() {
         if [ -n "$dry" ]; then
             log_info "[gc] would reap dead sidecar: ${sid}"
         else
-            rm -f "sessions/.live/${sid}.status" "sessions/.live/${sid}.ack"
+            rm -f "sessions/.live/${sid}.status" "sessions/.live/${sid}.ack" "sessions/.live/${sid}.recall"
             _mark_interrupted "$sid"
         fi
     done
@@ -877,11 +899,33 @@ cmd_hook_event() {
         sid="$(cat sessions/.active 2>/dev/null)"
     fi
     [ -z "$sid" ] && return 0
-    local state reason
+    local state reason prompt_payload=""
     case "$event" in
         SessionStart)            state=working; reason=session_start ;;
-        UserPromptSubmit)        state=working; reason=prompt_submitted ;;
-        PreToolUse|PostToolUse)  state=working; reason=tool_activity ;;
+        UserPromptSubmit)
+            state=working; reason=prompt_submitted
+            # 1.10 recall: the request is in the payload (a prompt over 256KB is skipped).
+            if [ "$client" = claude ] && [ ! -t 0 ] && _aib_recall_enabled; then prompt_payload="$(head -c 262144)"; fi
+            ;;
+        PreToolUse)
+            state=working; reason=tool_activity
+            # 1.10: a plan to approve (ExitPlanMode) or a question to answer
+            # (AskUserQuestion) waits for the user like a permission prompt, and
+            # neither reaches PermissionRequest reliably. tool_name precedes
+            # tool_input, so 64KB is enough; an escaped name inside tool_input
+            # ("\"tool_name\"") never matches. PostToolUse/Stop clear it.
+            if [ "$client" = claude ] && [ ! -t 0 ]; then
+                local tool_payload="" tool_re='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
+                tool_payload="$(head -c 65536)" || true
+                if [[ "$tool_payload" =~ $tool_re ]]; then
+                    case "${BASH_REMATCH[1]}" in
+                        ExitPlanMode)    state=blocked; reason=plan_approval ;;
+                        AskUserQuestion) state=blocked; reason=question ;;
+                    esac
+                fi
+            fi
+            ;;
+        PostToolUse)             state=working; reason=tool_activity ;;
         PermissionRequest)       state=blocked; reason=approval_required ;;
         Notification)
             # Informational/idle/auth notifications must not look like approvals.
@@ -899,6 +943,8 @@ cmd_hook_event() {
         *)                       return 0 ;;
     esac
     AIB_LIVE_CLIENT="$client" aib_live_write "$sid" "$state" "$event" "$reason" || true
+    # After the liveness write, so a slow or failed search never costs the state.
+    [ -z "$prompt_payload" ] || _aib_recall_hook_json "$client" "$sid" "$prompt_payload" 2>/dev/null || true
     return 0
 }
 
@@ -915,8 +961,53 @@ ensure_live_gitignore() {
 # ============================================================
 # aib init (v2 — includes hook auto-registration)
 # ============================================================
+_aib_init_usage() {
+    cat <<'USAGE'
+Usage: aib init [path] [options]
+  --purpose "<one line>"     SOUL.md Purpose (and agent.yaml description, used for routing)
+  --done "<criterion>"       SOUL.md Done Criteria (repeat for more bullets)
+  --approval risky|all       실행 전 승인 (agent.yaml approval; all: Claude starts in plan mode)
+  --claude-memory off|keep   off: .claude/settings.json autoMemoryEnabled false
+  --dry-run [--json]         show what init would create or change; writes nothing
+A new barrack takes approval and claude-memory from `aib defaults` when not given.
+USAGE
+}
+
 cmd_init() {
-    local target="${1:-.}"
+    local target="" purpose="" have_purpose=false approval="" memory="" dry_run=false json=false
+    local done_items=()
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) _aib_init_usage; return 0 ;;
+            --purpose) [ $# -ge 2 ] || { log_err "--purpose needs a value"; exit 1; }; purpose="$2"; have_purpose=true; shift ;;
+            --done)    [ $# -ge 2 ] || { log_err "--done needs a value"; exit 1; }; done_items+=("$2"); shift ;;
+            --approval) [ $# -ge 2 ] && [[ "$2" =~ ^(risky|all)$ ]] || { log_err "--approval risky|all"; exit 1; }; approval="$2"; shift ;;
+            --claude-memory) [ $# -ge 2 ] && [[ "$2" =~ ^(off|keep)$ ]] || { log_err "--claude-memory off|keep"; exit 1; }; memory="$2"; shift ;;
+            --dry-run) dry_run=true ;;
+            --json)    json=true ;;
+            -*)        log_err "Unknown option: $1 (aib init --help)"; exit 1 ;;
+            *)         [ -z "$target" ] || { log_err "One path only: $target, $1"; exit 1; }; target="$1" ;;
+        esac
+        shift
+    done
+    target="${target:-.}"
+    if $json && ! $dry_run; then log_err "--json goes with --dry-run"; exit 1; fi
+    local setup=false
+    declare -F _aib_init_options >/dev/null && setup=true
+    if ! $setup && { $dry_run || $have_purpose || [ ${#done_items[@]} -gt 0 ] || [ -n "$approval$memory" ]; }; then
+        log_err "init options unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1
+    fi
+    # A new barrack starts from the personal defaults (aib defaults); an existing
+    # one keeps its own settings unless an option says otherwise.
+    if $setup && [ ! -f "$target/agent.yaml" ]; then
+        $dry_run || _aib_defaults_first_run
+        [ -n "$approval" ] || approval="$(_aib_default approval)"
+        [ -n "$memory" ] || memory="$(_aib_default claude_memory)"
+    fi
+    if $dry_run; then
+        _aib_preview init "$target" "$json" -- "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+        return $?
+    fi
     if [ ! -d "$target" ]; then
         mkdir -p "$target"
     fi
@@ -925,6 +1016,38 @@ cmd_init() {
     echo -e "${CYAN}AI Barracks v${AIB_VERSION}${NC}" >&2
     echo "Initializing workspace at: $target" >&2
     echo "" >&2
+
+    _aib_init_files "$target"
+    if $setup; then
+        _aib_init_options "$target" "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+    fi
+
+    # 9. Register in global barrack registry
+    register_barrack "$target"
+
+    # 10. Auto-configure CLI hooks
+    echo "" >&2
+    configure_hooks
+
+    echo "" >&2
+    log_ok "Barrack initialized!"
+    echo "" >&2
+    # Guidance for the person (it used to go to the agent at every session start).
+    echo "Make it yours (the agent reads these, you edit them):" >&2
+    echo "  SOUL.md     Purpose (one line), Done Criteria, Expertise, Constraints" >&2
+    echo "  agent.yaml  description (Slack routing matches on it), approval: risky|all" >&2
+    echo "  GROWTH.md   what this barrack should capture in wiki/ and RULES.md" >&2
+    echo "" >&2
+    echo "Usage:" >&2
+    echo "  aib start claude \"your task\"    Start a tracked session" >&2
+    echo "  aib status                       Show active sessions" >&2
+    echo "  aib hook continue <session_id>   Continue another session" >&2
+}
+
+# _aib_init_files <target>: the files `aib init` lays down (steps 1-8). Also run on a
+# scratch copy by `aib init --dry-run`, so it touches nothing outside <target>.
+_aib_init_files() {
+    local target="$1"
 
     # 1. SESSIONS.md
     if [ ! -f "$target/SESSIONS.md" ]; then
@@ -974,7 +1097,7 @@ cmd_init() {
     local ws_name
     ws_name=$(basename "$target")
     if [ ! -f "$target/agent.yaml" ]; then
-        sed "s|{{WORKSPACE_NAME}}|${ws_name}|g" "$TEMPLATE_DIR/agent.yaml" > "$target/agent.yaml"
+        sed "s|{{WORKSPACE_NAME}}|${ws_name}|g; s|{{AIB_VERSION}}|${AIB_VERSION}|g" "$TEMPLATE_DIR/agent.yaml" > "$target/agent.yaml"
         log_ok "agent.yaml created"
     else
         log_warn "agent.yaml already exists, skipping"
@@ -996,23 +1119,11 @@ cmd_init() {
         log_warn "RULES.md already exists, skipping"
     fi
 
-    # 8. Inject protocol
-    inject_protocol "$target"
-
-    # 9. Register in global barrack registry
-    register_barrack "$target"
-
-    # 10. Auto-configure CLI hooks
-    echo "" >&2
-    configure_hooks
-
-    echo "" >&2
-    log_ok "Barrack initialized!"
-    echo "" >&2
-    echo "Usage:" >&2
-    echo "  aib start claude \"your task\"    Start a tracked session" >&2
-    echo "  aib status                       Show active sessions" >&2
-    echo "  aib hook continue <session_id>   Continue another session" >&2
+    # 8. Protocol blocks and everything else `aib sync` lays down (GROWTH.md, docs/,
+    #    skills and their wiring, version stamp). Before 1.8.1 init stopped at the
+    #    protocol: a CLI-only barrack had no GROWTH.md (which the protocol tells the
+    #    agent to read) and kept "aib_version: {{AIB_VERSION}}" until the first sync.
+    _aib_sync_files "$target" false
 }
 
 # ============================================================
@@ -1428,55 +1539,25 @@ cmd_hook_start() {
     echo "  - Record key decisions in ## Decisions"
     echo "  - Record blockers in ## Blockers"
     echo ""
-    echo "[AIB GROWTH] Read GROWTH.md and record knowledge AS YOU DISCOVER IT:"
-    echo "  - New fact/architecture decision → wiki/topics/"
-    echo "  - User correction or repeated instruction → RULES.md"
-    echo "  - Before ending: audit for missed extractions (no bare '없음' — classify why)"
+    _aib_growth_lines .
     echo ""
-
-    # USER-OWNED file guidance (always shown)
-    echo "[AIB FILES] Your barrack has files YOU should customize:"
-    echo "  - SOUL.md: Define your agent's identity — Expertise, Personality, Core Values."
-    echo "    Edit Expertise to match this barrack's domain. This shapes how the agent responds."
-    echo "  - agent.yaml: Set description, models, and barrack metadata."
-    echo "    A good description helps Slack routing match messages to the right barrack."
-    echo "  - GROWTH.md: Customize growth triggers for this barrack's domain."
-    echo "    Add domain-specific wiki topic suggestions so the agent knows what to capture."
+    _aib_policy_line .
     echo ""
+    # 1.9.0: the [AIB FILES] block ("customize SOUL.md …") left this context. It told
+    # the agent to edit SOUL.md, which the agent only reads; it is guidance for the
+    # person, so `aib init` prints it once instead.
 
     # === Violation carry-over: remediation injection (v0.9.0, OpenAI pattern) ===
-    for vfile in $(ls -t sessions/*.violations 2>/dev/null | head -3); do
-        local prev_sid
-        prev_sid=$(basename "$vfile" .violations)
-        echo "[AIB VIOLATION] Previous session ${prev_sid} had invariant violations:"
-        while IFS= read -r line; do
-            [ -z "$line" ] && continue
-            echo "  - ${line}"
-        done < "$vfile"
-        echo "[AIB REMEDIATION] Review sessions/${prev_sid}.md and address above issues if relevant."
-        echo ""
-        mv "$vfile" "${vfile}.delivered"
-    done
+    # 1.8.1: first record verdicts for ended sessions nobody checked (Codex sessions,
+    # killed hooks), then deliver violations and the previous session's blockers.
+    _aib_catchup_checks "$session_id" || true
+    _aib_remediation_report "$session_id" || true
+    # 1.9.0: corrections given in two sessions → rule candidates for the user.
+    _aib_repeat_report || true
 
     # === Sealed session integrity: ended (RECORD) files must not change ===
     # Recomputed every start (no state), so a change stays visible until the user approves it.
     _aib_seal_report || true
-
-    # === Blocker carry-over (v0.9.0, self-correction protocol) ===
-    local latest_prev
-    latest_prev=$(ls -t sessions/*.md 2>/dev/null | grep -v "${session_id}" | head -1 || true)
-    if [ -n "$latest_prev" ] && [ -f "$latest_prev" ]; then
-        local prev_blockers
-        if ! prev_blockers=$(_aib_section_body "$latest_prev" "Blockers" 2>/dev/null); then
-            echo "[AIB] Could not read the Blockers of $(basename "$latest_prev" .md) — check it yourself."
-            echo ""
-        elif [ -n "$prev_blockers" ]; then
-            echo "[AIB BLOCKER] Previous session $(basename "$latest_prev" .md) has unresolved blockers:"
-            echo "$prev_blockers"
-            echo "[AIB] Address these if relevant to current work."
-            echo ""
-        fi
-    fi
 
     # Fallback: check for empty Wiki Extractions (non-violation sessions)
     for prev_file in $(ls -t sessions/*.md 2>/dev/null | head -5); do
@@ -1605,10 +1686,10 @@ _aib_log_entries() {
 # and the header's Check has no result after "→". Any result counts — 미실시 honestly
 # written is not a warning. The result is the agent's own report: a wrong "통과" passes.
 _aib_check_missing() {
-    local file="$1" sid="$2" task="$3" logs="$4" since check result
-    [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] || return 1
+    local file="$1" sid="$2" task="$3" logs="$4" since check result day
+    day=$(_aib_session_date "$file" "$sid") || return 1
     since=$(_aib_check_since)
-    [ "${BASH_REMATCH[1]}" -ge "$since" ] || return 1
+    [ "$day" -ge "$since" ] || return 1
     [ -n "$task" ] && [ "$task" != "(pending)" ] && [ "$logs" -ge 1 ] 2>/dev/null || return 1
     check=$(_aib_header_field "$file" Check) || return 0
     [[ "$check" == *"→"* ]] || return 0
@@ -1645,14 +1726,265 @@ _aib_section_body() {
 
 # _aib_session_has_records <file>: true if any record section has content (a bullet or
 # text line other than comments). Used so a session is never deleted as "empty" while
-# it holds Decisions, Blockers, Retries, Wiki Extractions or Identity Suggestions.
+# it holds Decisions, Blockers, Corrections, Retries, Wiki Extractions or Identity Suggestions.
 _aib_session_has_records() {
     awk '
-        /^## (Decisions|Blockers|Retries|Wiki Extractions|Identity Suggestions)[[:space:]]*$/ { inside = 1; next }
+        /^## (Decisions|Blockers|Corrections|Retries|Wiki Extractions|Identity Suggestions)[[:space:]]*$/ { inside = 1; next }
         /^## / { inside = 0 }
         inside && $0 !~ /^[[:space:]]*(<!--.*)?$/ { found = 1 }
         END { exit found ? 0 : 1 }
     ' "$1" 2>/dev/null
+}
+
+# _aib_session_date <file> <sid>: the session's day as YYYYMMDD — from the ID
+# (claude-20261214-...) or, for IDs without one (codex-native-<hash>), from the
+# header's Started field. Non-zero when neither gives a date.
+_aib_session_date() {
+    local file="$1" sid="$2" started
+    if [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]]; then echo "${BASH_REMATCH[1]}"; return 0; fi
+    started=$(_aib_header_field "$file" Started 2>/dev/null) || return 1
+    [[ "$started" =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2}) ]] || return 1
+    echo "${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+}
+
+# --- Working style (1.9.0) ----------------------------------------------------
+# agent.yaml `approval` and GROWTH.md's correction policy, read at every session
+# start so both clients are told the same thing (Claude via stdout, Codex via its
+# SessionStart JSON).
+
+# _aib_approval_policy [dir]: risky | all. Anything else, or no key, is risky —
+# the behaviour before 1.9.0. The setting only ever asks for more confirmation;
+# it never relaxes a client's own permission prompts.
+_aib_approval_policy() {
+    local v
+    v=$(sed -n "s/^approval:[[:space:]]*[\"']\{0,1\}\([A-Za-z]*\).*/\1/p" "${1:-.}/agent.yaml" 2>/dev/null | head -1)
+    case "$v" in all) echo all ;; *) echo risky ;; esac
+}
+
+# The two GROWTH.md Decision Table rows that 1.9.0 replaced. GROWTH.md is the
+# user's file and sync never rewrites it, so a barrack that still has them keeps
+# the old policy until the user switches (aib sync --growth-policy).
+_AIB_GROWTH_OLD_CORRECTION_ROW='| 사용자가 행동 교정 ("그렇게 하지 마") | `RULES.md` Must Always/Never | "파일 수정 전 반드시 재읽기" |'
+_AIB_GROWTH_OLD_REPEAT_ROW='| 같은 지시 2회 이상 반복 | `RULES.md` Learned | 반복되는 건 규칙으로 고착 |'
+
+# _aib_growth_policy [dir]: corrections (1.9.0 rows, or no GROWTH.md yet) |
+# legacy (the old rows, unchanged) | custom (the user wrote their own).
+_aib_growth_policy() {
+    local f="${1:-.}/GROWTH.md"
+    [ -f "$f" ] || { echo corrections; return 0; }
+    if grep -qF '§ Corrections' "$f"; then echo corrections
+    elif grep -qF "$_AIB_GROWTH_OLD_CORRECTION_ROW" "$f"; then echo legacy
+    else echo custom; fi
+}
+
+# _aib_growth_lines [dir]: the [AIB GROWTH] block, worded for the barrack's policy.
+_aib_growth_lines() {
+    echo "[AIB GROWTH] Read GROWTH.md and record knowledge AS YOU DISCOVER IT:"
+    echo "  - New fact/architecture decision → wiki/topics/"
+    case "$(_aib_growth_policy "${1:-.}")" in
+        corrections)
+            echo "  - Your own repeated failure → RULES.md Learned"
+            echo "  - User correction → ## Corrections as a gist (조건: … / 행동: …), not verbatim."
+            echo "    Two independent corrections with the same intent, or an explicit \"always/never\" → propose a rule with both sources; only rules the user adopts go to RULES.md Learned" ;;
+        legacy)
+            echo "  - User correction or repeated instruction → RULES.md" ;;
+        *)
+            echo "  - User correction → as this barrack's GROWTH.md Decision Table says" ;;
+    esac
+    echo "  - Before ending: audit for missed extractions (no bare '없음' — classify why)"
+}
+
+# _aib_policy_line [dir]: the [AIB POLICY] line from agent.yaml `approval`.
+_aib_policy_line() {
+    case "$(_aib_approval_policy "${1:-.}")" in
+        all) echo "[AIB POLICY] 실행 전 승인: 모든 실행 요청 (agent.yaml approval: all) — 새 실행 요청마다 목표·변경 범위·검증 방법을 보이고, 파일 수정이나 명령 실행 전에 승인받는다. 승인받은 대상이나 범위가 달라지면 다시 확인한다." ;;
+        *)   echo "[AIB POLICY] 실행 전 승인: 위험한 작업만 (agent.yaml approval: risky) — 조회·질답은 바로 하고, 실행 전에는 목표·범위·검증을 짧게 알린다. 파괴적 변경·외부 전송·범위 확대는 먼저 확인받는다." ;;
+    esac
+}
+
+# --- End-of-session checks (1.8.1) ---------------------------------------------
+# The checks used to live in `hook end` only, which Codex never runs: its native
+# SessionEnd and the `aib start` wrapper just closed and sealed the file, so Codex
+# sessions were never checked. They are now one read-only verdict that every path
+# records once — hook end, Codex SessionEnd, the wrapper's exit — and the next
+# SessionStart catches up on ended sessions nobody checked (a hook that was killed,
+# Codex's 1-3 s SessionEnd limit). A verdict never writes the session file, so it
+# can run after the seal.
+AIB_CHECKS_DIR="sessions/.checks"
+_AIB_CATCHUP_SINCE_DEFAULT="20261215"
+
+# _aib_session_verdict <sid>: print the violations of an ended session (one per line,
+# none when clean). Returns 3 for an empty session (Task pending, no Log, no records),
+# 1 when the file cannot be read. Writes nothing.
+_aib_session_verdict() {
+    local sid="$1" file="sessions/${1}.md"
+    [ -f "$file" ] && [ ! -L "$file" ] || return 1
+    # An unreadable file is no verdict — and says so (hook end shows it; 1.8.0 did).
+    if [ ! -r "$file" ]; then
+        log_warn "Session ${sid}: cannot read ${file} — end-of-session checks skipped."
+        return 1
+    fi
+    local log_count decisions extractions blockers sections_read=true decision_count
+    log_count=$(grep -c "^- \[" "$file" 2>/dev/null) || log_count=0
+    decisions=$(_aib_section_body "$file" "Decisions") || sections_read=false
+    extractions=$(_aib_section_body "$file" "Wiki Extractions") || sections_read=false
+    blockers=$(_aib_section_body "$file" "Blockers") || sections_read=false
+    decision_count=$(grep -c '^- ' <<<"$decisions") || true
+    local task
+    task=$(_aib_header_field "$file" Task) || task=""
+    if [ "$task" = "(pending)" ] && [ "$log_count" -eq 0 ] && ! _aib_session_has_records "$file"; then
+        return 3
+    fi
+    [ "$task" = "(pending)" ] && echo "TASK_PENDING: Task 필드가 업데이트되지 않음. 첫 사용자 메시지 후 반드시 Task를 설정하세요."
+    # Done·Check (1.8.0, warn only): Log entries are counted in ## Log only.
+    local log_entries
+    log_entries=$(_aib_log_entries "$file") || log_entries=0
+    if _aib_check_missing "$file" "$sid" "$task" "$log_entries"; then
+        echo "CHECK_MISSING: Check 결과가 없음(경고만). 끝낼 때 '- **Check**: <방법> → 통과|실패|생략: 사유|미실시 (<증거 요지>)'로 적으세요."
+    fi
+    # A section it cannot read is no verdict: those checks are skipped.
+    if $sections_read && { [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; }; then
+        if ! grep -q '^- ' <<<"$extractions" && ! grep -q '^(없음' <<<"$extractions"; then
+            echo "GROWTH_MISSING: ${log_count} log + ${decision_count} decisions이나 Wiki Extractions가 비어있음. 분류별 사유라도 기술하세요."
+        fi
+    fi
+    if $sections_read && [ -n "$blockers" ]; then
+        echo "UNRESOLVED_BLOCKERS: 해소되지 않은 블로커 존재. 다음 세션에서 확인하세요."
+    fi
+    return 0
+}
+
+# _aib_session_checked <sid>: true when a verdict was already recorded — the marker,
+# a violations file (delivered or not), or the summary that `hook end` appended
+# before 1.8.1.
+_aib_session_checked() {
+    local sid="$1"
+    [ -e "${AIB_CHECKS_DIR}/${sid}" ] || [ -e "sessions/${sid}.violations" ] \
+        || [ -e "sessions/${sid}.violations.delivered" ] \
+        || grep -q '^## Summary (auto-generated)' "sessions/${sid}.md" 2>/dev/null
+}
+
+# _aib_record_verdict <sid> [force]: record the verdict once (violations file + marker).
+# Returns the verdict's status (3 = empty session). `force` re-checks (hook end).
+_aib_record_verdict() {
+    local sid="$1" out rc=0
+    _aib_valid_sid "$sid" || return 1
+    if [ "${2:-}" != force ] && _aib_session_checked "$sid"; then return 0; fi
+    out=$(_aib_session_verdict "$sid") || rc=$?
+    [ "$rc" -eq 1 ] && return 1
+    [ ! -L "sessions/${sid}.violations" ] || return 1
+    if [ -n "$out" ]; then
+        printf '%s\n' "$out" > "sessions/${sid}.violations"
+        log_warn "Session ${sid}: violations recorded → sessions/${sid}.violations"
+    else
+        rm -f "sessions/${sid}.violations"
+    fi
+    # Markers are local state: the folder ignores itself (like sessions/.handoff/),
+    # so barracks that only Codex touches never commit them.
+    if [ ! -L "$AIB_CHECKS_DIR" ] && mkdir -p "$AIB_CHECKS_DIR" 2>/dev/null; then
+        [ -e "${AIB_CHECKS_DIR}/.gitignore" ] || printf '*\n' > "${AIB_CHECKS_DIR}/.gitignore" 2>/dev/null || true
+        : > "${AIB_CHECKS_DIR}/${sid}" 2>/dev/null || true
+    fi
+    return "$rc"
+}
+
+# _aib_catchup_since: sessions on or after this day (AIB_CATCHUP_SINCE, default the
+# 1.8.1 release day) are caught up; older ones are left as they are.
+_aib_catchup_since() {
+    local v="${AIB_CATCHUP_SINCE:-}"
+    if [ -n "$v" ] && _aib_valid_ymd "$v"; then echo "$v"; else echo "$_AIB_CATCHUP_SINCE_DEFAULT"; fi
+}
+
+# _aib_catchup_checks <current_sid>: record verdicts for up to 5 ended sessions that
+# nobody checked, among the newest ${_AIB_CATCHUP_SCAN} session files. Silent; never
+# deletes or edits a session file. Runs inside SessionStart (Codex gives the hook 3 s):
+# looking at every file cost 3-4 processes each — 2,500 ended sessions took 32 s
+# (macOS CI, 2026-12-15). Every start looks again, so a backlog in the newest files
+# clears over a few starts; a session that falls past them is left as it is.
+_AIB_CATCHUP_SCAN=20
+_aib_catchup_checks() {
+    local current="${1:-}" since f sid status started summary day n=0 files=()
+    since=$(_aib_catchup_since)
+    for f in $(ls -t sessions/*.md 2>/dev/null | head -n "$_AIB_CATCHUP_SCAN"); do
+        sid="${f##*/}"; sid="${sid%.md}"
+        [ "$sid" = "$current" ] && continue
+        _aib_valid_sid "$sid" || continue
+        [ -L "$f" ] && continue
+        # A dated ID is judged without opening the file.
+        if [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] && [ "${BASH_REMATCH[1]}" -lt "$since" ]; then continue; fi
+        [ -e "${AIB_CHECKS_DIR}/${sid}" ] || [ -e "sessions/${sid}.violations" ] \
+            || [ -e "sessions/${sid}.violations.delivered" ] || files+=("$f")
+    done
+    [ "${#files[@]}" -gt 0 ] || return 0
+    # One awk for every candidate: header Status and Started (as _aib_header_field
+    # reads them — a field written twice is no value) and the old Summary marker.
+    # Unit separator, not a tab: IFS whitespace would merge an empty field away.
+    while IFS=$'\037' read -r f status started summary; do
+        [ "$n" -ge 5 ] && break
+        [ "$summary" = 1 ] && continue
+        case "$status" in completed*|interrupted*) ;; *) continue ;; esac
+        sid="${f##*/}"; sid="${sid%.md}"
+        if [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]]; then day="${BASH_REMATCH[1]}"
+        elif [[ "$started" =~ ^([0-9]{4})-([0-9]{2})-([0-9]{2}) ]]; then day="${BASH_REMATCH[1]}${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+        else continue; fi
+        [ "$day" -ge "$since" ] || continue
+        _aib_record_verdict "$sid" 2>/dev/null || true
+        n=$((n + 1))
+    done < <(awk "$_AIB_MD_AWK"'
+        function field(s, n,   p1, p2) {
+            p1 = "- **" n "**:"; p2 = "- **" n ":**"
+            if (index(s, p1) == 1) return substr(s, length(p1) + 1)
+            if (index(s, p2) == 1) return substr(s, length(p2) + 1)
+            return "\001"
+        }
+        function trim(v) { sub(/^[ \t]+/, "", v); sub(/[ \t]+$/, "", v); return v }
+        function flush() {
+            if (name != "") printf "%s\037%s\037%s\037%d\n", name, (ns == 1 ? trim(st) : ""), (nd == 1 ? trim(sd) : ""), summ
+        }
+        FNR == 1 { flush(); name = FILENAME; ns = nd = summ = body = 0; st = sd = ""; md_fence = ""; md_comment = 0 }
+        /^## Summary \(auto-generated\)/ { summ = 1 }
+        body { next }
+        { if (md_skip()) next }
+        /^## / { body = 1; next }
+        {   s = $0; sub(/^[ \t]+/, "", s)
+            v = field(s, "Status");  if (v != "\001" && ++ns == 1) st = v
+            v = field(s, "Started"); if (v != "\001" && ++nd == 1) sd = v }
+        END { flush() }' "${files[@]}" 2>/dev/null)
+    return 0
+}
+
+# _aib_remediation_report <current_sid>: SessionStart lines (stdout → LLM) for the
+# violations of up to 3 earlier sessions (each delivered once) and the unresolved
+# Blockers of the latest earlier session. Shared by Claude/Gemini `hook start` and
+# Codex's native SessionStart.
+_aib_remediation_report() {
+    local current="${1:-}" vfile prev_sid line
+    for vfile in $(ls -t sessions/*.violations 2>/dev/null | head -3); do
+        prev_sid=$(basename "$vfile" .violations)
+        echo "[AIB VIOLATION] Previous session ${prev_sid} had invariant violations:"
+        while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            echo "  - ${line}"
+        done < "$vfile"
+        echo "[AIB REMEDIATION] Review sessions/${prev_sid}.md and address above issues if relevant."
+        echo ""
+        mv "$vfile" "${vfile}.delivered"
+    done
+
+    local latest_prev prev_blockers
+    latest_prev=$(ls -t sessions/*.md 2>/dev/null | grep -v "${current:-^$}" | head -1 || true)
+    if [ -n "$latest_prev" ] && [ -f "$latest_prev" ]; then
+        if ! prev_blockers=$(_aib_section_body "$latest_prev" "Blockers" 2>/dev/null); then
+            echo "[AIB] Could not read the Blockers of $(basename "$latest_prev" .md) — check it yourself."
+            echo ""
+        elif [ -n "$prev_blockers" ]; then
+            echo "[AIB BLOCKER] Previous session $(basename "$latest_prev" .md) has unresolved blockers:"
+            echo "$prev_blockers"
+            echo "[AIB] Address these if relevant to current work."
+            echo ""
+        fi
+    fi
+    return 0
 }
 
 # ============================================================
@@ -1715,76 +2047,20 @@ cmd_hook_end() {
             -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/" || true
         log_info "Session marked completed: ${ctx_file}"
 
+        # === Invariant Violation Recording (v0.9.0; one shared verdict since 1.8.1) ===
+        # Record violations to file; next SessionStart injects them as remediation instructions.
+        local vrc=0
+        _aib_record_verdict "$session_id" force || vrc=$?
+        # Empty session (no task, no log, no other records) → auto-delete.
+        if [ "$vrc" -eq 3 ]; then
+            rm -f "$ctx_file" "sessions/${session_id}.violations" "${AIB_CHECKS_DIR}/${session_id}"
+            log_info "Empty session deleted: ${session_id} (no task, no log)"
+            return
+        fi
         # Growth validation: warn if meaningful work but no growth updates
-        local log_count
-        log_count=$(grep -c "^- \[" "$ctx_file" 2>/dev/null) || log_count=0
-        # Read each section once, then grep the text (`awk | grep -q` under pipefail can
-        # fail on SIGPIPE). A section it cannot read means no verdict: the checks are
-        # skipped with a warning rather than judged on an empty section.
-        local sections_read=true decisions extractions blocker_content
-        decisions=$(_aib_section_body "$ctx_file" "Decisions") || sections_read=false
-        extractions=$(_aib_section_body "$ctx_file" "Wiki Extractions") || sections_read=false
-        blocker_content=$(_aib_section_body "$ctx_file" "Blockers") || sections_read=false
-        $sections_read || log_warn "Session ${session_id}: could not read its sections — growth and blocker checks skipped."
-        local decision_count
-        decision_count=$(grep -c '^- ' <<<"$decisions") || true
-        local has_growth=false
-        if grep -q '^- ' <<<"$extractions"; then
-            has_growth=true
-        fi
-        if $sections_read && { [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; }; then
-            if ! $has_growth; then
-                log_warn "Session ${session_id} had ${log_count} log entries and ${decision_count} decisions but NO growth updates."
-                log_warn "Review: sessions/${session_id}.md"
-            fi
-        fi
-
-        # === Invariant Violation Recording (v0.9.0) ===
-        # Record violations to file; next SessionStart injects them as remediation instructions
-        local violations=""
-
-        # Check: Task still "(pending)"
-        local task_field
-        task_field=$(_aib_header_field "$ctx_file" Task) || task_field=""
-        if [ "$task_field" = "(pending)" ]; then
-            # Empty session (no task, no log, no other records) → auto-delete
-            if [ "$log_count" -eq 0 ] && ! _aib_session_has_records "$ctx_file"; then
-                rm -f "$ctx_file" "sessions/${session_id}.violations"
-                log_info "Empty session deleted: ${session_id} (no task, no log)"
-                return
-            fi
-            violations="${violations}TASK_PENDING: Task 필드가 업데이트되지 않음. 첫 사용자 메시지 후 반드시 Task를 설정하세요.\n"
-        fi
-
-        # Check: Done·Check result (1.8.0, warn only). Log entries are counted in ## Log
-        # only (Retries and dated Decisions are not Log); an unreadable Log is no verdict.
-        local log_entries
-        log_entries=$(_aib_log_entries "$ctx_file") || log_entries=0
-        if _aib_check_missing "$ctx_file" "$session_id" "$task_field" "$log_entries"; then
-            violations="${violations}CHECK_MISSING: Check 결과가 없음(경고만). 끝낼 때 '- **Check**: <방법> → 통과|실패|생략: 사유|미실시 (<증거 요지>)'로 적으세요.\n"
-        fi
-
-        # Check: Wiki Extractions — also accept "(없음" classification as valid
-        local has_classification=false
-        if grep -q '^(없음' <<<"$extractions"; then
-            has_classification=true
-        fi
-        if $sections_read && { [ "$log_count" -ge 2 ] || [ "$decision_count" -ge 1 ]; }; then
-            if ! $has_growth && ! $has_classification; then
-                violations="${violations}GROWTH_MISSING: ${log_count} log + ${decision_count} decisions이나 Wiki Extractions가 비어있음. 분류별 사유라도 기술하세요.\n"
-            fi
-        fi
-
-        # Check: Unresolved blockers (carry-over to next session)
-        if $sections_read && [ -n "$blocker_content" ]; then
-            violations="${violations}UNRESOLVED_BLOCKERS: 해소되지 않은 블로커 존재. 다음 세션에서 확인하세요.\n"
-        fi
-
-        # Write violations file if any
-        if [ -n "$violations" ]; then
-            local vfile="sessions/${session_id}.violations"
-            printf '%b' "$violations" > "$vfile"
-            log_warn "Session ${session_id}: violations recorded → ${vfile}"
+        if grep -q '^GROWTH_MISSING' "sessions/${session_id}.violations" 2>/dev/null; then
+            log_warn "Session ${session_id} had meaningful work but NO growth updates."
+            log_warn "Review: sessions/${session_id}.md"
         fi
 
         # Deterministic summary only. Session end never calls an LLM and never rewrites
@@ -1893,6 +2169,22 @@ cmd_start() {
     fi
     [ -z "$task" ] || launch_args+=("$task")
 
+    # 1.9.0: agent.yaml `approval: all` — every execution request waits for approval.
+    # Claude enforces it natively: start in plan mode. Skipping permissions would
+    # bypass it, so it is refused for every client here. Codex and Gemini have no
+    # switch that makes plan the default: the [AIB POLICY] line is guidance only.
+    if [ "$(_aib_approval_policy .)" = all ]; then
+        if $skip_permissions; then
+            log_err "This barrack asks for approval before every execution (agent.yaml approval: all): --skip-permissions is refused"
+            exit 1
+        fi
+        case "$client" in
+            claude) launch_args=(--permission-mode plan ${launch_args[@]+"${launch_args[@]}"})
+                    log_info "approval: all → claude --permission-mode plan" ;;
+            *)      log_info "approval: all → $client: guidance only ([AIB POLICY]); no switch makes plan its default" ;;
+        esac
+    fi
+
     # Build permission-skip flags per client (computed up-front so both branches see them).
     local skip_flags=""
     if $skip_permissions; then
@@ -1979,6 +2271,10 @@ cmd_start() {
                 -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
                 -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/" || true
         fi
+
+        # 2b. End-of-session checks (1.8.1): Codex and Gemini run through this wrapper
+        #     and never reached `hook end`'s checks. Read-only; once per session.
+        [ -f "$ctx_file" ] && { _aib_record_verdict "$session_id" 2>/dev/null || true; }
 
         # 3. Keep the raw capture as evidence (gitignore it). No LLM summary at exit:
         #    it rewrote agent-written sections and deleted this file.
@@ -2212,6 +2508,7 @@ cmd_barracks() {
     local subcmd="${1:-list}"
 
     case "$subcmd" in
+        add) shift; cmd_barracks_add "$@" ;;
         list)
             echo -e "${CYAN}Registered Barracks${NC}" >&2
             echo "" >&2
@@ -2296,7 +2593,7 @@ cmd_barracks() {
             fi
             ;;
         *)
-            log_err "Usage: aib barracks <list|remove|route|refresh|gc [--dry-run]>"
+            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]>"
             exit 1
             ;;
     esac
@@ -2467,15 +2764,19 @@ sync_sections_md() {
 
         # Insert missing sections
         if [ "$file" = "SOUL.md" ] && grep -q "AIB:SOUL:END" "$dest"; then
-            # Insert before <!-- AIB:SOUL:END -->
+            # Insert before <!-- AIB:SOUL:END -->. awk, not `sed i\` with "\n": BSD sed
+            # (macOS) wrote "n## Purposenn## Done Criterian" on one line.
             local tmp="${dest}.tmp"
             local insert=""
             while IFS= read -r h; do
                 [ -z "$h" ] && continue
-                insert="${insert}\n${h}\n"
+                insert="${insert}
+${h}
+"
             done < <(echo -e "$missing_sections")
-            sed "/<!-- AIB:SOUL:END -->/i\\
-${insert}" "$dest" > "$tmp"
+            AIB_SOUL_INSERT="$insert" awk '
+                !done && index($0, "<!-- AIB:SOUL:END -->") { print ENVIRON["AIB_SOUL_INSERT"]; done = 1 }
+                { print }' "$dest" > "$tmp"
             mv "$tmp" "$dest"
         else
             # Append at EOF
@@ -2568,30 +2869,12 @@ sync_version_stamp() {
     fi
 }
 
-cmd_sync() {
-    local dry_run=false
-    local target=""
-
-    # Parse flags
-    while [[ "${1:-}" == --* ]]; do
-        case "$1" in
-            --dry-run) dry_run=true; shift ;;
-            *) log_err "Unknown flag: $1"; exit 1 ;;
-        esac
-    done
-    target="${1:-.}"
-    target="$(cd "$target" && pwd)"
-
-    # Verify this is a barrack
-    if [ ! -f "$target/agent.yaml" ]; then
-        log_err "Not a barrack directory (no agent.yaml): $target"
-        exit 1
-    fi
-
-    local mode=""
-    $dry_run && mode=" (dry-run)"
-    log_info "Syncing barrack: $(basename "$target")${mode} — aib v${AIB_VERSION}"
-
+# _aib_sync_files <target> <dry_run>: the file steps of `aib sync` — protocol blocks,
+# missing templates (GROWTH.md, docs/, skills), skills wiring, section guards,
+# agent.yaml keys and the version stamp. `aib init` runs the same steps (1.8.1), so
+# a barrack made by the CLI alone matches one made by CommandCenter (init + sync).
+_aib_sync_files() {
+    local target="$1" dry_run="$2"
     # 1. Protocol injection (existing)
     if $dry_run; then
         log_info "[dry-run] Would update protocol in CLAUDE.md, GEMINI.md, AGENTS.md"
@@ -2620,6 +2903,63 @@ cmd_sync() {
 
     # 5. Version stamp
     sync_version_stamp "$target" "$dry_run"
+}
+
+cmd_sync() {
+    local dry_run=false json=false growth=false
+    local target=""
+
+    # Parse flags (before or after the path)
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --dry-run) dry_run=true ;;
+            --json) json=true ;;
+            --growth-policy) growth=true ;;
+            -h|--help) echo "Usage: aib sync [path] [--dry-run [--json]] [--growth-policy]"; return 0 ;;
+            -*) log_err "Unknown flag: $1"; exit 1 ;;
+            *) [ -z "$target" ] || { log_err "One path only"; exit 1; }; target="$1" ;;
+        esac
+        shift
+    done
+    target="${target:-.}"
+    target="$(cd "$target" && pwd)"
+
+    # Verify this is a barrack
+    if [ ! -f "$target/agent.yaml" ]; then
+        log_err "Not a barrack directory (no agent.yaml): $target"
+        exit 1
+    fi
+    if $json && ! $dry_run; then log_err "--json goes with --dry-run"; exit 1; fi
+
+    # 1.9.0: structured preview (CommandCenter) — the real steps on a scratch copy.
+    if $json; then
+        declare -F _aib_preview >/dev/null || { log_err "sync --json unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1; }
+        _aib_preview sync "$target" true -- $($growth && echo growth)
+        return $?
+    fi
+
+    local mode=""
+    $dry_run && mode=" (dry-run)"
+    log_info "Syncing barrack: $(basename "$target")${mode} — aib v${AIB_VERSION}"
+
+    _aib_sync_files "$target" "$dry_run"
+
+    # 5b. GROWTH.md is the user's: its correction policy changes only when asked.
+    if $growth; then
+        if $dry_run; then
+            log_info "[dry-run] Would switch GROWTH.md's correction rows to the 1.9.0 policy ($(_aib_growth_policy "$target"))"
+        else
+            local grc=0
+            _aib_growth_policy_apply "$target" || grc=$?
+            case $grc in
+                0) log_ok "GROWTH.md: corrections → ## Corrections, a rule only when the user adopts it" ;;
+                2) log_info "GROWTH.md: not the old rows ($(_aib_growth_policy "$target")) — unchanged" ;;
+                *) log_warn "GROWTH.md: could not switch the correction policy ($grc)" ;;
+            esac
+        fi
+    elif [ "$(_aib_growth_policy "$target")" = legacy ]; then
+        log_info "GROWTH.md keeps the old correction policy (correction → RULES.md). To switch: aib sync --growth-policy"
+    fi
 
     # 6. Update registry metadata
     if ! $dry_run; then
@@ -2896,6 +3236,7 @@ case "${1:-}" in
     sync)    shift; cmd_sync "$@" ;;
     council) shift; cmd_council "$@" ;;
     barracks) shift; cmd_barracks "$@" ;;
+    defaults) shift; cmd_defaults "$@" ;;
     sessions)
         shift
         case "${1:-}" in
@@ -2925,11 +3266,15 @@ case "${1:-}" in
         esac
         ;;
     handoff) shift; cmd_handoff "$@" ;;
+    recall)  shift; cmd_recall "$@" ;;
     rules)
         shift
         case "${1:-}" in
-            check) shift; cmd_rules_check "$@" ;;
-            *)     log_err "Usage: aib rules check \"<new rule>\"|- [--limit N] [--json]"; exit 1 ;;
+            check)      shift; cmd_rules_check "$@" ;;
+            candidates) shift; cmd_rules_candidates "$@" ;;
+            adopt)      shift; cmd_rules_adopt "$@" ;;
+            dismiss)    shift; cmd_rules_dismiss "$@" ;;
+            *)          log_err "Usage: aib rules check|candidates|adopt|dismiss (aib rules <sub> --help)"; exit 1 ;;
         esac
         ;;
     context)
@@ -2946,7 +3291,7 @@ case "${1:-}" in
         echo "Commands:"
         echo "  init [path]                    Initialize barrack + configure hooks"
         echo "  install <claude|codex>         Install a missing agent CLI the official way (asks first)"
-        echo "  doctor                         Show which claude/codex aib runs, duplicates, hooks"
+        echo "  doctor [--json]                Which claude/codex aib runs, hooks, Claude auto memory, Codex memories"
         echo "  update                         Update aib when a newer release is out (Homebrew; asks first)"
         echo "  start <client> [task] [--skip-permissions]  Start LLM session with tracking"
         echo "  hook start <client>            (Auto) Called by CLI SessionStart hooks"
@@ -2968,9 +3313,17 @@ case "${1:-}" in
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
+        echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
+        echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
+        echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"
+        echo "  rules dismiss <id> --once|--reject  Not this time / never this rule (kept on this machine)"
         echo "  context budget [--json]        Size of the files every session reads before any work"
         echo "  sync [--dry-run] [path]        Sync templates + protocol to barrack"
+        echo "  sync --dry-run --json [path]   What sync would create/update/keep, and the GROWTH.md policy"
+        echo "  sync --growth-policy [path]    Switch GROWTH.md's correction rows to the 1.9.0 policy"
+        echo "  barracks add <path> [--json]   Register an existing barrack (no project file changes)"
+        echo "  defaults get|set <key> [value] Personal defaults: approval, claude_memory (new barracks), recall (this Mac)"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"
         ;;

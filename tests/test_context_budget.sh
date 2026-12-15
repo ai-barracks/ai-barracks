@@ -15,6 +15,7 @@ printf 'claude protocol\n' > CLAUDE.md                 # 16 bytes
 printf 'codex protocol!!\n' > AGENTS.md                # 17 bytes
 printf -- '- short\n- %s\n- mid rule here\n' "$(printf 'x%.0s' $(seq 1 700))" > RULES.md
 printf 'growth\n' > GROWTH.md                          # 7 bytes
+printf 'soul\n' > SOUL.md                              # 5 bytes (read at start since 1.9.0)
 printf '| Topic | File |\n|---|---|\n| Alpha | a.md |\n| Beta long row | b.md and more text |\n' > wiki/Index.md
 
 out="$("$AIB_BIN" context budget --json 2>/dev/null)"; rc=$?
@@ -23,11 +24,12 @@ out="$("$AIB_BIN" context budget --json 2>/dev/null)"; rc=$?
 echo "$out" | jq -e '.schema == 1' >/dev/null || fail "schema: $out"
 
 rules=$(wc -c < RULES.md | tr -d ' '); growth=$(wc -c < GROWTH.md | tr -d ' '); idx=$(wc -c < wiki/Index.md | tr -d ' ')
-want_claude=$((16 + rules + growth + idx)); want_codex=$((17 + rules + growth + idx))
+want_claude=$((16 + 5 + rules + growth + idx)); want_codex=$((17 + 5 + rules + growth + idx))
 echo "$out" | jq -e --argjson c "$want_claude" --argjson x "$want_codex" '.clients.claude == $c and .clients.codex == $x' >/dev/null \
     || fail "client totals: $(echo "$out" | jq -c .clients) want $want_claude/$want_codex"
-echo "$out" | jq -e --argjson t "$((16 + 17 + rules + growth + idx))" '.total == $t and .hook == "unmeasured"' >/dev/null || fail "total/hook: $out"
-pass "t_budget_totals: per-client totals = auto file + protocol files"
+echo "$out" | jq -e --argjson t "$((16 + 17 + 5 + rules + growth + idx))" '.total == $t and .hook == "unmeasured"' >/dev/null || fail "total/hook: $out"
+echo "$out" | jq -e '.files | map(select(.path=="SOUL.md"))[0].load == "protocol"' >/dev/null || fail "SOUL.md is not counted as protocol"
+pass "t_budget_totals: per-client totals = auto file + protocol files (SOUL.md included)"
 
 echo "$out" | jq -e '.files | map(select(.path=="CLAUDE.md"))[0].load == "auto:claude"' >/dev/null || fail "load type CLAUDE.md"
 echo "$out" | jq -e '.files | map(select(.path=="RULES.md"))[0].load == "protocol"' >/dev/null || fail "load type RULES.md"

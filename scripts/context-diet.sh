@@ -5,7 +5,8 @@
 
 # Files every session reads before any work. auto = the CLI injects it,
 # protocol = the barrack protocol tells the agent to read it at start.
-_AIB_BUDGET_FILES="CLAUDE.md:auto:claude AGENTS.md:auto:codex RULES.md:protocol GROWTH.md:protocol wiki/Index.md:protocol"
+# SOUL.md joined in 1.9.0, when the protocol started reading it at start.
+_AIB_BUDGET_FILES="CLAUDE.md:auto:claude AGENTS.md:auto:codex SOUL.md:protocol RULES.md:protocol GROWTH.md:protocol wiki/Index.md:protocol"
 
 # _budget_files_json: [{path, bytes, load}] for the files that exist.
 _budget_files_json() {
@@ -16,6 +17,17 @@ _budget_files_json() {
         bytes=$(wc -c < "$path" | tr -d ' ')
         out=$(jq -c --arg p "$path" --arg l "$load" --argjson b "$bytes" '. + [{path:$p, bytes:$b, load:$l}]' <<<"$out")
     done
+    # 1.9.0: Claude auto memory loads the first 200 lines (at most 25KB) of this
+    # project's MEMORY.md at every start, outside the barrack and unseen by Codex.
+    local mem state
+    if declare -F _aib_claude_memory_file >/dev/null && mem="$(_aib_claude_memory_file . 2>/dev/null)"; then
+        read -r state _ <<<"$(_aib_claude_memory_state .)"
+        if [ "$state" = true ]; then
+            bytes=$(_aib_claude_memory_loaded_bytes "$mem")
+            case "$mem" in "$HOME"/*) path="~${mem#"$HOME"}" ;; *) path="$mem" ;; esac
+            out=$(jq -c --arg p "$path" --argjson b "$bytes" '. + [{path:$p, bytes:$b, load:"auto:claude", outside:true}]' <<<"$out")
+        fi
+    fi
     printf '%s\n' "$out"
 }
 
@@ -198,4 +210,179 @@ cmd_rules_check() {
         (if (.similar|length) == 0 then "유사 항목 없음 — 새 항목으로 추가해도 됩니다"
          else "비슷한 기존 항목 (적용 조건과 의미가 같으면 새 bullet 대신 합치세요):",
               (.similar[] | "  RULES.md:\(.line)  similarity=\(.similarity)  \(.text[0:80])") end)' <<<"$out"
+}
+
+# --- aib rules candidates | adopt | dismiss (1.9.0) ------------------------------
+# A correction recorded in two sessions (## Corrections, a gist) becomes a rule
+# candidate; the user adopts it into RULES.md Learned or dismisses it. Pairing is
+# in scripts/rules-review.pl. Decisions stay on this machine (the folder ignores
+# itself); an adopted rule cites its sessions, which closes its candidate anywhere.
+_AIB_REVIEW_DIR="sessions/.rules-review"
+
+_rules_review_script() { echo "$(dirname "$TEMPLATE_DIR")/scripts/rules-review.pl"; }
+
+_rules_candidates_json() {
+    local perl="${AIB_PERL:-perl}" aliases="" rules="" dec="" out f min=()
+    local files=()
+    [ -f wiki/Aliases.md ] && aliases="wiki/Aliases.md"
+    [ -f RULES.md ] && rules="RULES.md"
+    [ -f "$_AIB_REVIEW_DIR/decisions.jsonl" ] && dec="$_AIB_REVIEW_DIR/decisions.jsonl"
+    [[ "${AIB_REPEAT_MIN:-}" =~ ^(0(\.[0-9]+)?|1(\.0+)?)$ ]] && min=(--min "$AIB_REPEAT_MIN")
+    # Only files with a bullet under ## Corrections (one awk over all files; the
+    # Perl side parses those properly). Keeps SessionStart fast in old barracks.
+    while IFS= read -r f; do [ -f "$f" ] && [ ! -L "$f" ] && files+=("$f"); done < <(
+        _rules_files_with_corrections)
+    out=$("$perl" "$(_rules_review_script)" --rules "$rules" --aliases "$aliases" --decisions "$dec" \
+              ${min[@]+"${min[@]}"} -- ${files[@]+"${files[@]}"}) || return 3
+    jq -c --argjson rb "$(_rules_budget_json 1)" --argjson lim "$_RULES_CHECK_LIMIT_BYTES" '
+        . + {rules_budget: $rb}
+        | .candidates |= map(. + {bytes: (.rule | utf8bytelength), over_limit: ((.rule | utf8bytelength) > $lim)})' <<<"$out"
+}
+
+_rules_files_with_corrections() {
+    local f any=false
+    for f in sessions/*.md; do [ -f "$f" ] && { any=true; break; }; done
+    $any || return 0
+    awk 'FNR == 1 { s = 0 }
+         /^## / { s = ($0 ~ /^## Corrections[[:space:]]*$/) }
+         s && /^[[:space:]]*[-*][[:space:]]/ { print FILENAME; nextfile }' sessions/*.md 2>/dev/null || true
+}
+
+_rules_candidate() {  # <json> <id> → the candidate, or nothing
+    jq -c --arg id "$2" '.candidates[] | select(.id == $id)' <<<"$1"
+}
+
+_rules_review_record() {  # <action> <candidate json> <text>
+    mkdir -p "$_AIB_REVIEW_DIR" || return 1
+    [ -f "$_AIB_REVIEW_DIR/.gitignore" ] || printf '*\n' > "$_AIB_REVIEW_DIR/.gitignore"
+    jq -cn --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg action "$1" --argjson c "$2" --arg text "$3" \
+        '{at: $at, action: $action, id: $c.id, kind: $c.kind, text: $text, corrections: [$c.sources[].key]}' \
+        >> "$_AIB_REVIEW_DIR/decisions.jsonl"
+}
+
+_rules_candidates_text() {
+    jq -r '
+        def kind: if .kind == "ineffective" then "규칙이 있는데도 반복"
+                  elif .kind == "conflict" then "반대 방향 — 바뀐 것인지 예외인지 확인" else "반복" end;
+        "규칙 후보 \(.candidates | length)건 (세션 \(.scanned.with_corrections)개의 교정 \(.scanned.corrections)건 중 미결 \(.scanned.open)건)",
+        (.candidates[] |
+            "",
+            "  \(.id)  [\(kind)]  \(.rule)",
+            (.sources[] | "      근거: \(.date) \(.client)  \(.sid):\(.line)  \(.text)"),
+            (.similar_rules[] | "      비슷한 규칙: RULES.md:\(.line) (\(.similarity))  \(.text[0:80])"),
+            (if .over_limit then "      warn: \(.bytes) bytes > 600 — 채택할 때 --text로 줄이세요" else empty end)),
+        (if (.candidates | length) > 0 then
+            "", "채택: aib rules adopt <id> [--text \"…\"]   기각: aib rules dismiss <id> --once|--reject",
+            "(adopt는 RULES.md Learned에만 씁니다. Must Always/Never로 옮기는 것은 사용자가 정합니다.)"
+         else empty end),
+        (if .rules_budget.over then "warn: RULES.md \(.rules_budget.bytes) > \(.rules_budget.max) bytes — 채택하려면 은퇴할 규칙을 먼저 정리하세요" else empty end)' <<<"$1"
+}
+
+cmd_rules_candidates() {
+    local json=false out
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) echo "Usage: aib rules candidates [--json]  Corrections given in two sessions, to adopt as a rule or dismiss"; return 0 ;;
+            --json) json=true ;;
+            *) log_err "Unknown option: $1"; return 1 ;;
+        esac
+        shift
+    done
+    _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
+    out=$(_rules_candidates_json) || { log_err "rules candidates: search failed (perl: ${AIB_PERL:-perl})"; return 3; }
+    if $json; then printf '%s\n' "$out"; else _rules_candidates_text "$out"; fi
+}
+
+cmd_rules_adopt() {
+    local id="" text="" have_text=false force=false json=false out cand sources line check rb lock
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) echo "Usage: aib rules adopt <id> [--text \"<rule>\"] [--force] [--json]  Add a candidate to RULES.md Learned"; return 0 ;;
+            --text)  [ $# -ge 2 ] || { log_err "--text needs a value"; return 1; }; text="$2"; have_text=true; shift ;;
+            --force) force=true ;;
+            --json)  json=true ;;
+            -*)      log_err "Unknown option: $1"; return 1 ;;
+            *)       [ -z "$id" ] || { log_err "one candidate id at a time"; return 1; }; id="$1" ;;
+        esac
+        shift
+    done
+    [ -n "$id" ] || { log_err "Usage: aib rules adopt <id> [--text \"<rule>\"] [--force] [--json]"; return 1; }
+    _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
+    out=$(_rules_candidates_json) || { log_err "rules adopt: search failed (perl: ${AIB_PERL:-perl})"; return 3; }
+    cand=$(_rules_candidate "$out" "$id")
+    [ -n "$cand" ] || { log_err "No candidate $id (aib rules candidates)"; return 1; }
+    $have_text || text=$(jq -r .rule <<<"$cand")
+    text=$(printf '%s' "$text" | tr '\n\r' '  ' | sed 's/^ *//; s/ *$//')
+    [ -n "$text" ] || { log_err "The rule text is empty"; return 1; }
+    sources=$(jq -r '[.sources[].sid] | reduce .[] as $s ([]; if index([$s]) then . else . + [$s] end) | join(", ")' <<<"$cand")
+    line="[$(date +%F)] ${text} — source: ${sources}"
+    check=$(_rules_check_json "$text" 3) || return $?
+    rb=$(_rules_budget_json 1)
+    local bytes after over_limit over_budget
+    bytes=$(printf '%s' "$text" | wc -c | tr -d ' ')
+    after=$(( $(jq .bytes <<<"$rb") + $(printf -- '- %s\n' "$line" | wc -c | tr -d ' ') ))
+    over_limit=$([ "$bytes" -gt "$_RULES_CHECK_LIMIT_BYTES" ] && echo true || echo false)
+    over_budget=$([ "$after" -gt "$(jq .max <<<"$rb")" ] && echo true || echo false)
+    if ! $force; then
+        if $over_limit; then log_err "${bytes} bytes > ${_RULES_CHECK_LIMIT_BYTES}: shorten it with --text (details go to a wiki topic), or --force"; return 1; fi
+        if $over_budget; then
+            log_err "RULES.md would be ${after} > $(jq .max <<<"$rb") bytes: retire a rule into RULES.archive.md first$(jq -r '.oldest[0] | if . then " (oldest: RULES.md:\(.line))" else "" end' <<<"$rb"), or --force"
+            return 1
+        fi
+    fi
+    lock="$_AIB_REVIEW_DIR/.lock"
+    mkdir -p "$_AIB_REVIEW_DIR" || return 1
+    [ -f "$_AIB_REVIEW_DIR/.gitignore" ] || printf '*\n' > "$_AIB_REVIEW_DIR/.gitignore"
+    mkdir "$lock" 2>/dev/null || { log_err "Another rules adopt is running ($lock)"; return 1; }
+    if ! "${AIB_PERL:-perl}" "$(_rules_review_script)" --append-learned RULES.md --line "$line"; then
+        rmdir "$lock" 2>/dev/null; log_err "Could not write RULES.md"; return 1
+    fi
+    _rules_review_record adopt "$cand" "$text" || log_warn "RULES.md updated, but the decision was not recorded"
+    rmdir "$lock" 2>/dev/null || true
+    if $json; then
+        jq -cn --arg id "$id" --arg line "- $line" --argjson check "$check" --argjson after "$after" \
+            '{schema: 1, action: "adopt", id: $id, line: $line, similar: $check.similar, rules_bytes: $after}'
+        return 0
+    fi
+    log_ok "RULES.md Learned: - $line"
+    jq -r '.similar[] | "  비슷한 기존 규칙: RULES.md:\(.line) (\(.similarity))  \(.text[0:80]) — 합치거나 하나를 은퇴시킬지 검토하세요"' <<<"$check" >&2
+}
+
+cmd_rules_dismiss() {
+    local id="" mode="" json=false out cand
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            -h|--help) echo "Usage: aib rules dismiss <id> --once|--reject [--json]  --once: not this time; --reject: never this rule"; return 0 ;;
+            --once)   mode=once ;;
+            --reject) mode=reject ;;
+            --json)   json=true ;;
+            -*)       log_err "Unknown option: $1"; return 1 ;;
+            *)        [ -z "$id" ] || { log_err "one candidate id at a time"; return 1; }; id="$1" ;;
+        esac
+        shift
+    done
+    [ -n "$id" ] && [ -n "$mode" ] || { log_err "Usage: aib rules dismiss <id> --once|--reject [--json]"; return 1; }
+    _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
+    out=$(_rules_candidates_json) || { log_err "rules dismiss: search failed (perl: ${AIB_PERL:-perl})"; return 3; }
+    cand=$(_rules_candidate "$out" "$id")
+    [ -n "$cand" ] || { log_err "No candidate $id (aib rules candidates)"; return 1; }
+    _rules_review_record "$mode" "$cand" "$(jq -r .rule <<<"$cand")" || { log_err "Could not record the decision"; return 1; }
+    if $json; then jq -cn --arg id "$id" --arg m "$mode" '{schema: 1, action: $m, id: $id}'; return 0; fi
+    if [ "$mode" = once ]; then log_ok "Dismissed $id this time: these corrections no longer count (new ones can raise it again)"
+    else log_ok "Rejected $id: a candidate like it will not be raised again on this machine"; fi
+}
+
+# [AIB REPEAT] at SessionStart (Claude stdout, Codex JSON): at most two lines.
+# Silent when there is nothing, or when the search cannot run.
+_aib_repeat_report() {
+    local out
+    [ -f "$(_rules_review_script)" ] || return 0
+    out=$(_rules_candidates_json 2>/dev/null) || return 0
+    jq -r '
+        .candidates as $c | ($c | length) as $n | select($n > 0)
+        | def who: [.sources[] | "\(.date[5:]) \(.client)"] | .[0:3] | join(", ");
+          def why: if .kind == "ineffective" then " — 규칙이 있는데도 반복(RULES.md:\(.similar_rules[0].line))"
+                   elif .kind == "conflict" then " — 반대 방향: 바뀐 것인지 예외인지 확인" else "" end;
+        "[AIB REPEAT] 규칙 후보 \($n)건: \($c[0].rule[0:80]) (\($c[0] | who))\($c[0] | why) — 사용자에게 채택 여부를 묻는다 (aib rules candidates)",
+        (if $n > 1 then "[AIB REPEAT] 그 밖에: \([$c[1:4][] | .rule[0:40]] | join(" · "))\(if $n > 4 then " 외 \($n - 4)건" else "" end)" else empty end)' <<<"$out" 2>/dev/null || true
 }
