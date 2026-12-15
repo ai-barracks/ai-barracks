@@ -28,7 +28,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 >
 > 🎯 **만든 양이 아니라, 확인한 양이 남아야 한다.**
 
-### 다섯 가지 선행 아이디어 위에 세웠습니다
+### 여섯 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
@@ -37,6 +37,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🧬 GitAgent** | [open-gitagent](https://github.com/open-gitagent/gitagent) | 에이전트의 정체성(`SOUL.md`)과 행동 규칙(`RULES.md`)을 표준화된 파일로 관리 |
 | **🧩 HyperHarness** | [Tan et al., 2026](https://arxiv.org/abs/2611.29062) | 기억을 고르고 넘기는 바깥 층이 결과와 토큰을 좌우한다는 관점 — 생성 코드 대신 리뷰 가능한 데이터와 사람의 선택으로 바꿔 적용 ([설계 노트](#설계-노트-hyperharness를-읽고-우리-식으로-바꾼-것)) |
 | **🎯 Validated Production** | [Addy Osmani, 2026](https://x.com/addyosmani/article/2128026328871952420) | 에이전트가 빨라지면 병목은 만들기가 아니라 확인·출시 결정·버리기로 옮겨 간다 — 세션마다 끝의 정의와 확인 결과를 남기고, 규칙에는 상한을 두고 은퇴시킨다 ([설계 노트](#설계-노트-osmani-에세이를-읽고-우리-식으로-바꾼-것)) |
+| **🧭 생각은 넓게, 손은 좁게** | [Karpathy](https://x.com/karpathy/status/2015883857489522876) · [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) | LLM 코딩의 함정을 막는 원칙(가정을 밝히고, 단순하게, 손댈 곳만, 확인할 수 있는 목표로)을 프로젝트 파일 하나가 아니라 배럭에 둔다 — 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽에나 같은 문장으로 가고, 같은 교정이 두 세션에서 오면 규칙 후보가 된다 ([설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -455,6 +456,24 @@ aib recall stats                 # 준 기록 중 그 세션에서 인용된 비
 - 짧은 후속 지시("ㅇㅇ", "계속 진행해"), `/` 명령, CommandCenter·aib가 보내는 고정 문장은 건너뛰고, 같은 세션에 같은 기록은 두 번 주지 않습니다. 겹치는 말이 적으면 아무것도 주지 않습니다(한 단어만 겹치는 요청은 놓침). 2.5초 안에 못 찾으면 주지 않습니다.
 - 요청 문장은 남기지 않고 무엇을 줬는지만 `sessions/.recall/log.jsonl`에 남깁니다. 유지 기준과 판정일은 CommandCenter의 [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) E4에 있습니다.
 
+### 설계 노트: Karpathy 코딩 원칙을 읽고 우리 식으로 바꾼 것
+
+[andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills)는 Andrej Karpathy가 [LLM 코딩의 함정을 짚은 글](https://x.com/karpathy/status/2015883857489522876)을 네 원칙으로 정리한 `CLAUDE.md`입니다: 코딩 전에 가정을 밝히고 모호하면 묻기(Think Before Coding), 요청 밖 기능 없이 단순하게(Simplicity First), 손댈 곳만 고치기(Surgical Changes), 확인할 수 있는 목표로 일하기(Goal-Driven Execution). 프로젝트에 파일 하나를 두는 방식이라, 배럭의 기록에 비춰 보니 그대로는 이어지지 않는 곳이 있었습니다.
+
+- **원칙이 에이전트를 따라가지 않았습니다.** `CLAUDE.md`는 Claude만 읽습니다. 배럭의 목적과 제약을 적는 SOUL.md는 세션 시작에 읽는 목록에 없었고, Codex 세션은 종료 점검도 거치지 않았습니다.
+- **교정이 한 번으로 흩어졌습니다.** 같은 지적을 두 세션에서 받아도 셀 장치가 없었고, Claude 자동 메모리는 교정을 git 밖 Claude 전용 메모리에 쌓아 Codex는 몰랐습니다.
+- **"맥락을 넓게 보라"와 "요청한 것만 고쳐라"가 부딪혔습니다.** 둘 다 맞는 말이라 어느 한쪽을 버릴 수 없었습니다.
+
+| andrej-karpathy-skills | aib |
+|---|---|
+| Think Before Coding — 가정을 밝히고, 모호하면 묻는다 | "새 작업을 받을 때" 2단계: 얻으려는 결과와 완료 기준을 정하고, 해석에 따라 결과가 달라지면 핵심 가정을 먼저 밝힌다 |
+| Simplicity First · Surgical Changes — 요청 밖 기능 없이, 손댈 곳만 | 3단계 **"생각은 넓게, 손은 좁게"**: 사용 경로·부작용·같은 원인이 남은 다른 자리까지 보되, 가장 단순한 변경을 고르고 범위 밖 개선은 제안으로만 |
+| Goal-Driven Execution — 확인할 수 있는 목표로 | 4·5단계: 목표·범위·검증 방법을 알리고 Task·Done·Check에 적은 뒤, 끝낼 때 Done과 실제 Check를 대조(1.8의 Done·Check와 한 동작) |
+| 프로젝트에 파일 하나 | 같은 블록을 `aib sync`가 CLAUDE.md·AGENTS.md·GEMINI.md에 넣는다. 실행 전 승인은 hook이 `[AIB POLICY]` 한 줄로 전하고, `approval: all`이면 Claude는 plan mode로 실제로 멈춘다 |
+| (없음) | 사용자 교정은 세션 파일 `## Corrections`에 요지로. 두 세션에서 같은 취지면 규칙 후보가 되고, 사용자가 채택할 때만 RULES.md에 들어간다 |
+
+규칙을 말로만 두지 않는다는 원칙([Design Philosophy 1](#1-llm의-지시-수행을-믿지-않는다))대로, 문장은 프롬프트에 두되 강제할 수 있는 것은 hook과 설정으로 옮겼습니다. Codex는 plan mode를 기본으로 켜는 공식 설정이 없어 안내만 합니다. 이 방식으로 같은 교정이 실제로 줄어드는지는 아직 재지 않았습니다. 두 모델의 시안을 대조한 설계 전체는 [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md)에 있습니다.
+
 ---
 
 ## 🌐 Barrack Registry
@@ -685,6 +704,14 @@ Claude/Gemini/Codex가 **동일한 파일 포맷**(`sessions/{id}.md`, `wiki/`, 
 - 세션은 시작할 때 **끝의 정의(Done)와 확인 방법(Check)**을 적고, 끝낼 때 결과(`통과|실패|생략: 사유|미실시`)를 남깁니다. 결과가 없으면 `CHECK_MISSING`으로 알리지만 막지는 않습니다. 정직하게 쓴 `미실시`는 경고가 아닙니다.
 - 규칙도 쌓아 둔 재고입니다. `RULES.md`에는 상한을 두고, 넘으면 새 규칙 하나에 은퇴할 규칙 하나를 함께 봅니다. 남기려면 남길 이유가 있어야 합니다.
 - 실험 기능은 만들기 전에 유지 기준과 판정일을 적고, 기본값은 제거입니다(연장은 한 번만).
+
+### 7. 생각은 넓게, 손은 좁게
+
+새 작업을 받으면 관련된 사용 경로·부작용·같은 원인이 남은 다른 자리까지 보되, 바꾸는 것은 목표에 필요한 만큼만입니다. 범위 밖 개선은 실행하지 않고 제안으로 남깁니다. 이 원칙은 Karpathy가 짚은 LLM 코딩의 함정을 정리한 [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills)에서 왔고, 무엇을 가져오고 바꿨는지는 [설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)에 있습니다.
+
+- 원칙은 프롬프트 파일 하나가 아니라 배럭에 둡니다. 목적·완료 기준은 SOUL.md, 실행 전 승인은 agent.yaml에 있고, 같은 문장이 Claude·Codex 어느 쪽에나 갑니다.
+- 말로 둘 수 없는 것은 강제합니다(1번). `approval: all`이면 Claude는 plan mode로 실제로 멈춥니다.
+- 교정은 한 번으로 규칙이 되지 않습니다. 두 세션에서 같은 취지로 오면 후보가 되고, 사용자가 채택할 때만 RULES.md에 들어갑니다.
 
 ### 설계 노트: Osmani 에세이를 읽고 우리 식으로 바꾼 것
 
