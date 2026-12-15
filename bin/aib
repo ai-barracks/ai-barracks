@@ -907,7 +907,25 @@ cmd_hook_event() {
             # 1.10 recall: the request is in the payload (a prompt over 256KB is skipped).
             if [ "$client" = claude ] && [ ! -t 0 ] && _aib_recall_enabled; then prompt_payload="$(head -c 262144)"; fi
             ;;
-        PreToolUse|PostToolUse)  state=working; reason=tool_activity ;;
+        PreToolUse)
+            state=working; reason=tool_activity
+            # 1.10: a plan to approve (ExitPlanMode) or a question to answer
+            # (AskUserQuestion) waits for the user like a permission prompt, and
+            # neither reaches PermissionRequest reliably. tool_name precedes
+            # tool_input, so 64KB is enough; an escaped name inside tool_input
+            # ("\"tool_name\"") never matches. PostToolUse/Stop clear it.
+            if [ "$client" = claude ] && [ ! -t 0 ]; then
+                local tool_payload="" tool_re='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
+                tool_payload="$(head -c 65536)" || true
+                if [[ "$tool_payload" =~ $tool_re ]]; then
+                    case "${BASH_REMATCH[1]}" in
+                        ExitPlanMode)    state=blocked; reason=plan_approval ;;
+                        AskUserQuestion) state=blocked; reason=question ;;
+                    esac
+                fi
+            fi
+            ;;
+        PostToolUse)             state=working; reason=tool_activity ;;
         PermissionRequest)       state=blocked; reason=approval_required ;;
         Notification)
             # Informational/idle/auth notifications must not look like approvals.
