@@ -726,7 +726,7 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
 - ⬆️ 앱 안 업데이트(CC 2.2.0+)와 **aib 업데이트 알림**(CC 2.2.1+): 새 aib가 나오면 사이드바 aib 버전 아래 버튼 → 터미널 칸에서 `aib update`
-- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6, aib 1.9.0+, 출시 전): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
+- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6 — 출시 전, aib 1.10.0): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
 
 **CC가 쓰는 aib 기능**: 에이전트는 `aib start <client>`로 띄우고(CC 2.2.1부터 사용자의 터미널과 같은 PATH로 — 앱이 터미널과 다른 claude를 쓰거나 못 찾던 문제 해결, claude·codex가 없으면 aib 1.6.2가 그 칸에서 설치를 물음), History의 Continue는 CC 2.3.0부터 `aib handoff --json`으로 근거를 보여 준 뒤 `--write`로 만든 인계 파일을 가리키는 프롬프트로 띄우며, 상태(작업 중·입력 대기·완료)는 hook이 쓰는 `sessions/.live/` sidecar로 봅니다. Codex 상태는 Codex hook이 설치되고(`aib init`/`aib sync`가 전역으로 설치, v1.6.2) Codex `/hooks`에서 한 번 신뢰된 뒤에 보입니다. 터미널을 X로 바로 닫으면 aib의 SessionEnd hook(Claude)·래퍼(Codex)가 세션 기록(SESSIONS.md·Status·Ended·봉인)은 닫지만, 에이전트가 하는 Growth Audit은 빠집니다 — 이때는 다음 세션 시작 때 `[AIB VIOLATION]`/"no Wiki Extractions" 안내로 사후 정리를 요청합니다.
 

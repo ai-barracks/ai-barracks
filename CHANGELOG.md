@@ -1,6 +1,23 @@
 # Changelog
 
-## [1.10.0] - Unreleased
+## [1.10.0] - 2026-12-15
+
+One release for everything since 1.8.0: this section, **1.9.0** and **1.8.1** below (they have no tags of their own). Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                   # per barrack
+```
+
+- `aib sync` adds "새 작업을 받을 때" to the protocol block of CLAUDE.md / AGENTS.md / GEMINI.md, empty `## Purpose` and `## Done Criteria` to SOUL.md and `approval: risky` (today's behaviour) to agent.yaml. Run `aib sync --dry-run` first to see the list. New session files get `## Corrections` right after the upgrade (the template ships with aib).
+- GROWTH.md is yours and plain sync never rewrites it: a barrack keeps the old correction policy (straight to RULES.md) until `aib sync --growth-policy`, which switches exactly the two Decision Table rows.
+- New sessions carry `[AIB POLICY]` (both clients) and, when two sessions record the same correction, `[AIB REPEAT]`. Nothing becomes a rule until you `aib rules adopt` it.
+- Finding related records at each new request is off; `aib defaults set recall on` turns it on for this Mac (experiment, CommandCenter docs/EXPERIMENTS.md E4).
+- Codex: hooks are unchanged, so nothing needs trusting again.
+- Sessions from before 2026-12-15 are not caught up by the end-of-session checks (`AIB_CATCHUP_SINCE`).
+
 
 An experiment, off by default: at a new request the agent gets the few records of this barrack that overlap it. Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) §5; registered with a keep criterion and verdict date in CommandCenter's [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) (E4).
 
@@ -17,7 +34,7 @@ An experiment, off by default: at a new request the agent gets the few records o
 ### Changed
 - `scripts/handoff-rank.pl`: `--sessions-sections A|B` and `set_option` for scripts that load it; `aib handoff` keeps Decisions, Retries and Blockers.
 
-## [1.9.0] - Unreleased
+## [1.9.0] - 2026-12-15 (released in 1.10.0)
 
 Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — the purpose, done criteria and approval style a barrack is created with reach every agent, Claude and Codex alike, and a correction given twice becomes a rule the user adopts.
 
@@ -51,7 +68,7 @@ Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md) — t
 ### Tests
 - `tests/test_working_style.sh` (fails on 1.8.1 at the SOUL.md sections); `tests/test_context_budget.sh` counts SOUL.md; `tests/test_barrack_setup.sh` (defaults, init options and preview = real init, barracks add changes no file, sync preview and `--growth-policy`, auto memory in doctor and the budget); `tests/test_rules_candidates.sh` (the RFC §11 cases: Claude + Codex, the other direction, one session twice, a handoff copy, an existing rule, another barrack, dismiss after a restart, adopt on another machine, the size and ceiling refusals).
 
-## [1.8.1] - Unreleased
+## [1.8.1] - 2026-12-15 (released in 1.10.0)
 
 ### Fixed
 - **Codex sessions were never checked at the end.** The checks (`TASK_PENDING`, `CHECK_MISSING`, `GROWTH_MISSING`, `UNRESOLVED_BLOCKERS`) ran only in `hook end`, which Codex never calls: its native SessionEnd and the `aib start` wrapper (Codex, Gemini) closed and sealed the file without a verdict, and Codex's SessionStart injected nothing but the session path and the seal report. So the remediation loop never ran for Codex. The checks are now one read-only verdict (`_aib_session_verdict`, never writes the session file, so it runs after the seal) recorded once per session — by `hook end`, Codex's SessionEnd and the wrapper's exit — and the next SessionStart, Claude's or Codex's, catches up on up to 5 ended sessions nobody checked among the newest 20 session files (a killed hook; Codex's SessionEnd has 1-3 s). It reads their headers in one `awk`: a first version opened every session file with 3-4 processes each, and 2,500 ended sessions made Codex's SessionStart take 32 s against its 3 s limit (caught by the macOS CI's `test_session_seal.sh`; now 0.79 s against 1.8.0's 0.68 s). Codex's SessionStart JSON now carries the same `[AIB VIOLATION]`/`[AIB BLOCKER]` lines as Claude's. A session file `hook end` cannot read is still reported, as in 1.8.0 ("cannot read … — end-of-session checks skipped"). `CHECK_MISSING` also applies to Codex's dateless IDs (`codex-native-<hash>`), dated by their Started field. A marker in `sessions/.checks/` (the folder ignores itself) records that a session was checked; sessions before `AIB_CATCHUP_SINCE` (default `20261215`) are not caught up, so an upgrade does not flood the next session with old verdicts.
