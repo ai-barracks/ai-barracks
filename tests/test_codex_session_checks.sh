@@ -141,4 +141,40 @@ WSID=$(ls -t sessions/codex-2*.md 2>/dev/null | head -1 | xargs -n1 basename 2>/
 [ -e "sessions/.checks/$WSID" ] || fail "wrapper exit recorded no verdict"
 pass "aib start wrapper: verdict recorded at exit"
 
+# --- 8. Catch-up looks only at the newest files, and reads their headers right ---
+# It runs inside SessionStart (Codex gives the hook 3 s); scanning every file cost
+# 32 s for 2,500 ended sessions on macOS CI.
+mkdir -p "$TMP/c/sessions"; cd "$TMP/c" || fail cd
+touch AGENTS.md agent.yaml
+ended() {   # ended <sid> <extra header line> [body]
+    printf -- '# Session: %s\n- **Status**: completed\n- **Started**: 2026-12-15 09:00\n%b- **Task**: t\n\n## Log\n- [09:00] a\n- [09:10] b\n%b' \
+        "$1" "$2" "${3:-}" > "sessions/$1.md"
+}
+# Explicit mtimes (oldest first) so `ls -t` order never depends on timing:
+# old-oldest falls past the newest 20; the hook's own new file is newer than all.
+ended old-oldest ""; touch -t 202601010800.00 sessions/old-oldest.md
+for i in $(seq 1 17); do
+    ended "newer-$i" ""; touch -t "202601010900.$(printf '%02d' "$i")" "sessions/newer-$i.md"
+done
+ended twice-status "- **Status**: active\n"; touch -t 202601010901.00 sessions/twice-status.md
+ended summarized "" "\n## Summary (auto-generated)\n- done\n"; touch -t 202601010901.01 sessions/summarized.md
+ended fenced ""
+python3 - sessions/fenced.md <<'PY'
+import sys
+p = sys.argv[1]; t = open(p).read()
+t = t.replace("- **Status**: completed", "```\n- **Status**: active\n```\n- **Status**: completed", 1)
+open(p, "w").write(t)
+PY
+touch -t 202601010902.00 sessions/fenced.md
+# Most of the window is already checked: fewer than 5 to do inside it, so only the
+# window (not the 5-per-start cap) keeps old-oldest out.
+mkdir -p sessions/.checks; for i in $(seq 1 15); do : > "sessions/.checks/newer-$i"; done
+hook SessionStart nine > s9 || fail "SessionStart nine"
+[ -e sessions/.checks/old-oldest ] && fail "a session past the newest 20 files was caught up"
+[ -e sessions/.checks/twice-status ] && fail "a Status written twice was read as ended"
+[ -e sessions/.checks/summarized ] && fail "a session with the old Summary marker was checked again"
+[ -e sessions/.checks/fenced ] || fail "a Status in a code block hid the real one"
+[ -e sessions/.checks/newer-16 ] && [ -e sessions/.checks/newer-17 ] || fail "unchecked sessions in the window were not caught up"
+pass "catch-up: only the newest 20 files; headers read as aib reads them"
+
 echo "PASS: Codex and wrapper sessions get the end-of-session checks"
