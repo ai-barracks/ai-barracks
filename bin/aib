@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.11.0"
+AIB_VERSION="1.12.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -393,19 +393,35 @@ _aib_sessions_row_sync() {
     [ -z "$task" ] || task="$(printf '%s' "$task" | perl -Mutf8 -CS -ne \
         's/\|/\//g; s/\s+/ /g; $_ = substr($_, 0, 79) . "…" if length($_) > 80; print' 2>/dev/null)" || task=""
     now="${AIB_NOW_SHORT:-$(date '+%m-%d %H:%M')}"
-    tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
-    if SID="$sid" T="$task" N="$now" awk -F'|' '
-        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
-        index($0, "| " ENVIRON["SID"] " |") == 1 && NF == 7 {
-            w = (ENVIRON["T"] != "") ? ENVIRON["T"] : trim($6)
-            printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], trim($3), trim($4), ENVIRON["N"], w
-            next }
-        { print }' SESSIONS.md > "$tmp" 2>/dev/null && ! cmp -s "$tmp" SESSIONS.md; then
-        mv "$tmp" SESSIONS.md
-    else
-        rm -f "$tmp"
-    fi
+    # Other writers do not lock (SessionStart appends with `echo >>`), so rewrite
+    # only the file as read, and read again if it changed meanwhile (3 tries).
+    local snap tries=0
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        snap="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
+        tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || { rm -f "$snap"; return 0; }
+        cp SESSIONS.md "$snap" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
+        SID="$sid" T="$task" N="$now" awk -F'|' '
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            index($0, "| " ENVIRON["SID"] " |") == 1 && NF == 7 {
+                w = (ENVIRON["T"] != "") ? ENVIRON["T"] : trim($6)
+                printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], trim($3), trim($4), ENVIRON["N"], w
+                next }
+            { print }' "$snap" > "$tmp" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
+        if cmp -s "$tmp" "$snap"; then rm -f "$snap" "$tmp"; return 0; fi   # nothing to change
+        if _aib_index_swap "$tmp" "$snap"; then rm -f "$snap"; return 0; fi
+        rm -f "$snap" "$tmp"
+    done
     return 0
+}
+
+# _aib_index_swap <new> <as-read>: replace SESSIONS.md with <new> only if it still
+# equals <as-read>. Non-zero (nothing replaced) when another writer got there first.
+# The compare and the rename are not atomic together; the window is a few
+# microseconds instead of the whole rewrite.
+_aib_index_swap() {
+    cmp -s "$2" SESSIONS.md || return 1
+    mv "$1" SESSIONS.md
 }
 
 cleanup_stale() {

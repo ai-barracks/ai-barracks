@@ -81,4 +81,22 @@ AIB_LIVE_PID=$$ AIB_LIVE_LSTART=x cmd_hook_event claude PreToolUse </dev/null
 [ "$(col s6 6)" = "(starting)" ] || fail "E: tool events must not rewrite the table (every tool call would)"
 pass "Stop hook syncs the row; tool events do not"
 
+# F) a row appended while the sync was rewriting (another session's SessionStart does
+#    `echo >> SESSIONS.md` without a lock) must survive: the sync rewrites only the
+#    file it read, and tries again on the new one
+printf '%s\n| s7 | Claude Code | 12-16 09:00 | 12-16 09:00 | (starting) |\n' "$header" > SESSIONS.md
+mk_session s7 "경쟁 중에도 행 유지"
+eval "$(declare -f _aib_index_swap | sed '1s/_aib_index_swap/_orig_index_swap/')"
+raced=0
+_aib_index_swap() {   # the first swap finds a row appended after the read
+    if [ "$raced" = 0 ]; then raced=1; echo "| newcomer | Codex CLI | 12-16 11:59 | 12-16 11:59 | (starting) |" >> SESSIONS.md; fi
+    _orig_index_swap "$@"
+}
+AIB_NOW_SHORT="12-16 12:00" _aib_sessions_row_sync s7
+grep -q '^| newcomer |' SESSIONS.md || fail "F: a row appended during the sync was lost"
+[ "$(col s7 6)" = "경쟁 중에도 행 유지" ] || fail "F: the retry should still sync the row (got '$(col s7 6)')"
+[ -z "$(ls -A . | grep -vE '^(sessions|agent\.yaml|SESSIONS\.md)$')" ] || fail "F: no stray temp files (found: $(ls -A))"
+eval "$(declare -f _orig_index_swap | sed '1s/_orig_index_swap/_aib_index_swap/')"
+pass "a row appended during the sync survives"
+
 echo "ALL PASS (test_sessions_row_sync.sh)"
