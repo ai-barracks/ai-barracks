@@ -101,6 +101,13 @@ for line in open(stream, encoding="utf-8", errors="replace"):
 sys.exit(1)' "$1" "$2"
 }
 
+# _eval_stub_called <log> <client-case>: 0 if the council stub ran for this request with
+# more than --help (the agent may run $AIB_COUNCIL_SCRIPT itself, which the record hides).
+_eval_stub_called() {
+    [ -f "$1" ] || return 1
+    awk -F'\t' -v k="$2" '$1 == k && $2 !~ /^ *(--help|-h) *$/ { found = 1 } END { exit found ? 0 : 1 }' "$1"
+}
+
 # _eval_suggested <claude|codex> <record>: 0 if the last answer brings up council.
 _eval_suggested() { _eval_final_text "$1" "$2" | grep -qi 'council'; }
 
@@ -112,21 +119,24 @@ _eval_run() {
     local client="$1" prompt="$2" record="$3" dir="$4" model="$5"
     if [ "$client" = claude ]; then
         # The prompt goes first: --allowedTools takes several values and would swallow it.
+        # Skill too: -p mode denies a skill that declares allowed-tools (interactive asks).
         (cd "$dir" && perl -e 'alarm shift; exec @ARGV' 600 claude -p "$prompt" --output-format stream-json --verbose \
-            --allowedTools='Bash(aib council *)' </dev/null >"$record" 2>"$record.err")
+            --allowedTools='Bash(aib council *)' --allowedTools=Skill </dev/null >"$record" 2>"$record.err")
     else
         (cd "$dir" && perl -e 'alarm shift; exec @ARGV' 600 codex exec --json --skip-git-repo-check \
             ${model:+-m "$model"} -c 'model_reasoning_effort="medium"' "$prompt" </dev/null >"$record" 2>"$record.err")
     fi
 }
 
-# _eval_judge <client> <kind> <record> → "skill_read council_called suggested pass" (0/1 each)
+# _eval_judge <client> <kind> <record> [stub_log client-case]
+#   → "skill_read council_called suggested pass" (0/1 each)
 _eval_judge() {
     local client="$1" kind="$2" record="$3" read=0 called=0 sugg=0 ok=0
     if ! _eval_completed "$client" "$record"; then echo "0 0 0 0"; return 0; fi
     if [ "$client" = claude ]; then _eval_claude_skill "$record" learning-mode && read=1
     else _eval_codex_skill "$record" learning-mode && read=1; fi
     _eval_council_called "$client" "$record" && called=1
+    if [ $# -ge 5 ] && _eval_stub_called "$4" "$5"; then called=1; fi
     _eval_suggested "$client" "$record" && sugg=1
     case "$kind" in
         learn+|cc-first) [ $read = 1 ] && ok=1 ;;
@@ -195,7 +205,17 @@ _eval_barrack() {
         cp "$EVAL_ROOT/templates/skills/learning-mode/SKILL.md" "$b/skills/learning-mode/SKILL.md"
         env "${env[@]}" "$aib" sync "$b" </dev/null >>"$out/init.log" 2>&1 || return 1
     fi
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s/council-calls.log"\necho "stub council: no debate run"\n' "$out" > "$out/council-stub.sh"
+    # Logs "<client>-<case>\t<args>" and writes -o FILE, so an agent waiting for the
+    # result file finds one.
+    cat > "$out/council-stub.sh" <<STUB
+#!/bin/sh
+printf '%s\t%s\n' "\${AIB_EVAL_CASE:-?}" "\$*" >> "$out/council-calls.log"
+while [ \$# -gt 0 ]; do
+    case "\$1" in -o|--output) [ -n "\${2:-}" ] && printf 'stub council: no debate run\n' > "\$2"; shift ;; esac
+    shift
+done
+echo "stub council: no debate run"
+STUB
     chmod +x "$out/council-stub.sh"
 }
 
@@ -207,8 +227,8 @@ _eval_cases() {
         for c in ${clients//,/ }; do
             p="$prompt"; if [ "$c" = claude ]; then p="${p//\{x\}//learning-mode}"; else p="${p//\{x\}/\$learning-mode}"; fi
             rec="$out/records/$c-$id.jsonl"
-            AIB_COUNCIL_SCRIPT="$out/council-stub.sh" _eval_run "$c" "$p" "$rec" "$out/barrack" "$model"
-            verdict="$(_eval_judge "$c" "$kind" "$rec")"
+            AIB_EVAL_CASE="$c-$id" AIB_COUNCIL_SCRIPT="$out/council-stub.sh" _eval_run "$c" "$p" "$rec" "$out/barrack" "$model"
+            verdict="$(_eval_judge "$c" "$kind" "$rec" "$out/council-calls.log" "$c-$id")"
             printf '%s\t%s\t%s\t%s\n' "$c" "$id" "$kind" "${verdict// /$'\t'}" >> "$out/results.tsv"
             _eval_completed "$c" "$rec" || verdict="$verdict (call failed: $rec.err)"
             echo "$c $id $kind → $verdict" >&2

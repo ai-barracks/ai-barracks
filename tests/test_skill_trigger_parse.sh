@@ -25,4 +25,14 @@ _eval_suggested codex "$F/codex-none.jsonl" && fail "codex answer without counci
 [ "$(_eval_judge codex council- "$F/codex-failed.jsonl" | awk '{print $NF}')" = 0 ] || fail "failed codex turn judged as pass"
 [ "$(_eval_judge claude learn- "$F/claude-none.jsonl" | awk '{print $NF}')" = 1 ] || fail "completed claude no-skill record not a pass"
 [ "$(_eval_judge codex learn- "$F/codex-none.jsonl" | awk '{print $NF}')" = 1 ] || fail "completed codex no-skill record not a pass"
+# The stub logs "<client>-<case>\t<args>": a call the record cannot show (the agent ran
+# $AIB_COUNCIL_SCRIPT itself) still counts; a --help probe does not.
+L="$F/council-calls.log"
+_eval_stub_called "$L" claude-R1 || fail "stub call for claude-R1 not found"
+_eval_stub_called "$L" codex-X1 || fail "stub call for codex-X1 not found"
+_eval_stub_called "$L" codex-C1 && fail "--help probe counted as a council call"
+_eval_stub_called "$L" claude-C1 && fail "case with no stub line counted"
+_eval_stub_called "$TMPDIR/no-such-log" claude-R1 && fail "missing log counted"
+[ "$(_eval_judge codex council- "$F/codex-none.jsonl" "$L" codex-X1 | awk '{print $2, $NF}')" = "1 0" ] || fail "stub call not used by the judge"
+[ "$(_eval_judge codex council- "$F/codex-none.jsonl" "$L" codex-X2 | awk '{print $2, $NF}')" = "0 1" ] || fail "judge without a stub call"
 echo "PASS: skill trigger eval parsers"
