@@ -115,7 +115,7 @@ cmd_verify() {
         --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg done "$done" --arg check "$check" --arg status "$status" \
         '{schema: 1, session_id: $sid, by: $by, model: $model, at: $at, status: $status, done: $done, check: $check} + $v' \
         > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 1; }
-    if $json; then cat "$rec"; return 0; fi
+    if $json; then jq -c . "$rec"; return 0; fi
     jq -r --arg name "$(client_name "$by")" '"교차 확인 (\($name)): \(.verdict) — \(.summary)", (.gaps[] | "  빈 곳: \(.)")' "$rec"
     echo "기록: $rec"
 }
