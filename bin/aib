@@ -381,13 +381,21 @@ _session_superseded() {
 # _aib_sessions_row_sync <sid>: the SESSIONS.md row of a running session follows its
 # file (1.12). Working On = the session's Task once written (a pending Task keeps the
 # row's text, e.g. the `aib start` task); Last Update = now. Other sessions read this
-# table at start, so a row stuck at "(starting)" tells them nothing. Best-effort and
-# quiet: no row, no file or an odd row (a '|' inside a cell) leaves the table alone.
+# table at start, so a row stuck at "(starting)" tells them nothing. A running
+# session whose row is gone (lost to another writer's unlocked rewrite) gets it back.
+# Best-effort and quiet: no session file or an odd row (a '|' inside a cell) leaves
+# the table alone.
 _aib_sessions_row_sync() {
-    local sid="${1:-}" task="" now tmp
-    [ -n "$sid" ] && [ -f SESSIONS.md ] || return 0
-    grep -q "^| ${sid} |" SESSIONS.md 2>/dev/null || return 0
-    task="$(_aib_header_field "sessions/${sid}.md" Task 2>/dev/null)" || task=""
+    local sid="${1:-}" task="" now tmp f add="" client started
+    f="sessions/${sid}.md"
+    [ -n "$sid" ] && [ -f SESSIONS.md ] && [ -f "$f" ] || return 0
+    if ! grep -q "^| ${sid} |" SESSIONS.md 2>/dev/null; then
+        [ "$(_aib_header_field "$f" Status 2>/dev/null)" = active ] || return 0
+        client="$(_aib_header_field "$f" Client 2>/dev/null)" || return 0
+        started="$(_aib_header_field "$f" Started 2>/dev/null)" || return 0
+        add="$(printf '%s\037%s' "${client//|//}" "${started#????-}")"
+    fi
+    task="$(_aib_header_field "$f" Task 2>/dev/null)" || task=""
     [ "$task" = "(pending)" ] && task=""
     # One table cell: '|' -> '/', at most 80 characters (perl counts characters, not bytes).
     [ -z "$task" ] || task="$(printf '%s' "$task" | perl -Mutf8 -CS -ne \
@@ -401,13 +409,17 @@ _aib_sessions_row_sync() {
         snap="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
         tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || { rm -f "$snap"; return 0; }
         cp SESSIONS.md "$snap" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
-        SID="$sid" T="$task" N="$now" awk -F'|' '
+        SID="$sid" T="$task" N="$now" ADD="$add" awk -F'|' '
             function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            index($0, "| " ENVIRON["SID"] " |") == 1 { seen = 1 }
             index($0, "| " ENVIRON["SID"] " |") == 1 && NF == 7 {
                 w = (ENVIRON["T"] != "") ? ENVIRON["T"] : trim($6)
                 printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], trim($3), trim($4), ENVIRON["N"], w
                 next }
-            { print }' "$snap" > "$tmp" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
+            { print }
+            END { if (!seen && ENVIRON["ADD"] != "") { split(ENVIRON["ADD"], a, "\037")
+                    printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], a[1], a[2], ENVIRON["N"],
+                        (ENVIRON["T"] != "") ? ENVIRON["T"] : "(starting)" } }' "$snap" > "$tmp" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
         if cmp -s "$tmp" "$snap"; then rm -f "$snap" "$tmp"; return 0; fi   # nothing to change
         if _aib_index_swap "$tmp" "$snap"; then rm -f "$snap"; return 0; fi
         rm -f "$snap" "$tmp"

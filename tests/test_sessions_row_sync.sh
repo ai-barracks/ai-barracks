@@ -99,4 +99,20 @@ grep -q '^| newcomer |' SESSIONS.md || fail "F: a row appended during the sync w
 eval "$(declare -f _orig_index_swap | sed '1s/_orig_index_swap/_aib_index_swap/')"
 pass "a row appended during the sync survives"
 
+# G) a running session whose row is gone (lost to another writer's rewrite: the
+#    other rewriters do not lock either) gets it back at its next prompt or turn end;
+#    an ended session's row is never put back
+printf '%s\n| s2 | Codex CLI | 12-16 09:05 | 12-16 09:05 | other work |\n' "$header" > SESSIONS.md
+printf -- '- **Client**: Codex CLI\n- **Started**: 2026-12-16 09:10\n- **Status**: active\n- **Task**: 잃은 행 복구\n\n## Log\n' > sessions/s8.md
+AIB_NOW_SHORT="12-16 12:30" _aib_sessions_row_sync s8
+[ "$(row_of s8)" = "| s8 | Codex CLI | 12-16 09:10 | 12-16 12:30 | 잃은 행 복구 |" ] || fail "G: a running session's lost row should come back (got '$(row_of s8)')"
+[ "$(row_of s2)" = "| s2 | Codex CLI | 12-16 09:05 | 12-16 09:05 | other work |" ] || fail "G: other rows must stay"
+printf -- '- **Client**: Claude Code\n- **Started**: 2026-12-16 09:20\n- **Status**: active\n- **Task**: (pending)\n\n## Log\n' > sessions/s10.md
+AIB_NOW_SHORT="12-16 12:31" _aib_sessions_row_sync s10
+[ "$(row_of s10)" = "| s10 | Claude Code | 12-16 09:20 | 12-16 12:31 | (starting) |" ] || fail "G: pending Task comes back as (starting) (got '$(row_of s10)')"
+printf -- '- **Client**: Claude Code\n- **Started**: 2026-12-16 09:30\n- **Status**: completed\n- **Task**: 끝난 일\n\n## Log\n' > sessions/s9.md
+AIB_NOW_SHORT="12-16 12:32" _aib_sessions_row_sync s9
+row_of s9 >/dev/null && fail "G: an ended session's row must not come back"
+pass "a running session's lost row comes back; an ended one's does not"
+
 echo "ALL PASS (test_sessions_row_sync.sh)"
