@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.12.0] - 2026-12-16
+
+Four lessons from the scaling-agents report ([Anthropic Institute, 2026-12-15](https://www.anthropic.com/institute/scaling-agents)): sessions see what the others are really doing, the other client reads a session's record against its Done, `aib doctor` checks the model Codex is set to, and rules that never say when they apply get a warning. Design: [docs/rfcs/v1.12-agent-team-lessons.md](docs/rfcs/v1.12-agent-team-lessons.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+- No `aib sync` needed: nothing in the barrack templates changed. Hooks are unchanged (Codex: nothing to trust again).
+- `aib verify` writes `sessions/.checks/<id>.json`, which git tracks like `sessions/.seals/`. Put `sessions/.checks/` in the barrack's `.gitignore` if you would rather keep it on one machine.
+
+### Added
+- **`aib verify <id> [--by claude|codex] [--model M] [--json]`**: the client that did not run the session (Codex for a Claude session, Claude for a Codex one) reads its Task, Done, Check, Log, Decisions, Blockers and Retries — nothing else — and answers `met`, `not_met` or `unclear` with a summary and the gaps. Runs with council's flags (no tools, no MCP, no hooks, Codex `--ignore-user-config --sandbox read-only`), outside the barrack, 300 s at most (`AIB_VERIFY_TIMEOUT`). A malformed answer or a failed client records nothing and exits 3. The session file is never touched. Not run by hooks (it takes tens of seconds and tokens).
+- **`aib doctor` checks Codex's model**: the top-level `model` of `config.toml` against the account's list (`codex debug models`, 10 s at most). Not in the list → a warning naming the file; list unreadable → "not checked", never "wrong". `doctor --json` has `models.codex: {configured, known, source}`.
+- **Rules with no condition**: `aib rules check` and `aib rules candidates` add `no_condition` and print a warning when a rule never says when it applies — a `조건: … / 행동: …` text by its 조건 part, other text by a condition word (…할 때, …면, 경우, 전에, 후에, …에서, when, if, before …). Advisory only.
+
+### Fixed
+- **SESSIONS.md showed `(starting)` forever**: the row's Working On and Last Update were written once at start. Now each request and each turn end (Claude hook, Codex native hook) sets Working On to the session file's Task (a `(pending)` Task keeps the row's text) and Last Update to the time. One cell: `|` becomes `/`, cut at 80 characters.
+- **Rows of sessions that ended stayed in SESSIONS.md** (bug J): when one process moved on to another session (compaction, `/clear`), its live pid kept the old row. A row now leaves the index when its file says the session ended, or when its process now maps to another session (same process incarnation). The session file is left as it is on this path.
+
 ## [1.11.0] - 2026-12-16
 
 Default skills that are actually used: a new **learning-mode** skill, a **council** skill that runs what exists, one protocol line that tells both clients to read a matching skill first, and `aib sync` that keeps aib's own skill copies current without touching ones you edited. Design: [docs/rfcs/v1.11-default-skills.md](docs/rfcs/v1.11-default-skills.md).

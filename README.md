@@ -28,7 +28,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 >
 > 🎯 **만든 양이 아니라, 확인한 양이 남아야 한다.**
 
-### 일곱 가지 선행 아이디어 위에 세웠습니다
+### 여덟 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
@@ -38,6 +38,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🧩 HyperHarness** | [Tan et al., 2026](https://arxiv.org/abs/2611.29062) | 기억을 고르고 넘기는 바깥 층이 결과와 토큰을 좌우한다는 관점 — 생성 코드 대신 리뷰 가능한 데이터와 사람의 선택으로 바꿔 적용 ([설계 노트](#설계-노트-hyperharness를-읽고-우리-식으로-바꾼-것)) |
 | **🎯 Validated Production** | [Addy Osmani, 2026](https://x.com/addyosmani/article/2128026328871952420) | 에이전트가 빨라지면 병목은 만들기가 아니라 확인·출시 결정·버리기로 옮겨 간다 — 세션마다 끝의 정의와 확인 결과를 남기고, 규칙에는 상한을 두고 은퇴시킨다 ([설계 노트](#설계-노트-osmani-에세이를-읽고-우리-식으로-바꾼-것)) |
 | **🧭 생각은 넓게, 손은 좁게** | [Karpathy](https://x.com/karpathy/status/2015883857489522876) · [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) | LLM 코딩의 함정을 막는 원칙(가정을 밝히고, 단순하게, 손댈 곳만, 확인할 수 있는 목표로)을 프로젝트 파일 하나가 아니라 배럭에 둔다 — 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽에나 같은 문장으로 가고, 같은 교정이 두 세션에서 오면 규칙 후보가 된다 ([설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)) |
+| **👥 에이전트 팀의 실측** | [Anthropic Institute, 2026](https://www.anthropic.com/institute/scaling-agents) | 에이전트를 늘리면 만들기보다 확인과 조율이 병목이 된다 — 세션끼리 서로 무엇을 하는지 보이게 하고, 끝났다는 주장은 다른 클라이언트가 기록으로 읽어 보며, 언제 따르는지 없는 규칙은 경고한다 ([설계 노트](#설계-노트-scaling-agents-보고서를-읽고-우리-식으로-바꾼-것)) |
 | **🎓 답 대신 질문** | [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074) · [Jane Street socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) | 배우고 싶을 때만 켜지는 기본 스킬 learning-mode — 정답 대신 질문 하나씩, "그냥 알려줘"로 바로 답, 업무 요청에는 끼어들지 않는다 ([설계 노트](#설계-노트-소크라테스식-튜터를-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
@@ -459,6 +460,20 @@ aib recall stats                 # 준 기록 중 그 세션에서 인용된 비
 - 짧은 후속 지시("ㅇㅇ", "계속 진행해"), `/` 명령, CommandCenter·aib가 보내는 고정 문장은 건너뛰고, 같은 세션에 같은 기록은 두 번 주지 않습니다. 겹치는 말이 적으면 아무것도 주지 않습니다(한 단어만 겹치는 요청은 놓침). 2.5초 안에 못 찾으면 주지 않습니다.
 - 요청 문장은 남기지 않고 무엇을 줬는지만 `sessions/.recall/log.jsonl`에 남깁니다. 유지 기준과 판정일은 CommandCenter의 [docs/EXPERIMENTS.md](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/EXPERIMENTS.md) E4에 있습니다.
 
+### 세션끼리 보이기 · 교차 확인 (v1.12)
+
+```bash
+aib verify claude-20261216-162856-e88189fa   # Claude 세션은 Codex가, Codex 세션은 Claude가 기록을 읽고 판정
+aib verify <id> --by claude --json            # 확인할 쪽 지정, 결과 JSON 한 줄
+aib doctor                                    # … Codex model: gpt-x is not in this account's model list (…/config.toml)
+aib rules check "커밋 메시지는 짧게 쓴다"       # warn: 적용 조건이 안 보입니다 — "…할 때"·"…에서"처럼 …
+```
+
+- **SESSIONS.md가 실제 작업을 보여 줍니다.** 새 세션은 시작할 때 이 표로 다른 세션을 봅니다. 그런데 `Working On`은 계속 `(starting)`이었고, 끝난 세션의 행도 남아 있었습니다. 이제 요청과 턴이 끝날 때마다(Claude hook·Codex native hook) 행의 `Working On`이 세션 파일의 Task를, `Last Update`가 그 시각을 따라갑니다. 끝났거나 같은 프로세스에서 다음 세션으로 넘어간(압축·`/clear`) 세션의 행은 지웁니다. 세션 파일은 건드리지 않습니다.
+- **교차 확인(`aib verify`)**: 세션을 연 쪽이 아닌 클라이언트가 Task·Done·Check·Log·Decisions·Retries만 읽고, 기록이 Done을 뒷받침하는지 `met`·`not_met`·`unclear`로 답합니다. 빈 곳도 함께 적습니다. council과 같은 방식으로 도구·파일·hook 없이 돌아서, 작업을 다시 실행하지 않는 만큼 쌉니다. 대신 기록에 없는 것은 확인하지 못합니다. 결과는 `sessions/.checks/<id>.json`에 남고(git에 포함), 세션 파일(RECORD)은 그대로입니다. 몇십 초와 토큰이 들어서 hook이 자동으로 돌리지 않습니다. CommandCenter 2.8은 기록 화면에 칩과 버튼으로 보여 주고, Check가 실패·미실시·없음이면 버튼을 강조합니다.
+- **Codex 모델 확인**: `aib doctor`가 `~/.codex/config.toml` 최상위 `model`을 이 계정의 모델 목록(`codex debug models`)과 대조합니다. 목록에 없으면 경고하고, 목록을 못 읽으면 "not checked"라고만 합니다. `doctor --json`의 `models.codex`에도 같은 내용이 들어갑니다.
+- **언제 따르는지 없는 규칙**: `aib rules check`·`rules candidates`가 `no_condition`을 붙여 경고합니다. 판단 기준은 두 가지입니다. `조건: … / 행동: …` 꼴이면 조건 칸을 보고, 아니면 "…할 때"·"…면"·"경우"·"전에"·"…에서"·when·if·before 같은 말을 찾습니다. 권고일 뿐 채택을 막지 않습니다.
+
 ### 설계 노트: Karpathy 코딩 원칙을 읽고 우리 식으로 바꾼 것
 
 [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills)는 Andrej Karpathy가 [LLM 코딩의 함정을 짚은 글](https://x.com/karpathy/status/2015883857489522876)을 네 원칙으로 정리한 `CLAUDE.md`입니다: 코딩 전에 가정을 밝히고 모호하면 묻기(Think Before Coding), 요청 밖 기능 없이 단순하게(Simplicity First), 손댈 곳만 고치기(Surgical Changes), 확인할 수 있는 목표로 일하기(Goal-Driven Execution). 프로젝트에 파일 하나를 두는 방식이라, 배럭의 기록에 비춰 보니 그대로는 이어지지 않는 곳이 있었습니다.
@@ -476,6 +491,20 @@ aib recall stats                 # 준 기록 중 그 세션에서 인용된 비
 | (없음) | 사용자 교정은 세션 파일 `## Corrections`에 요지로. 두 세션에서 같은 취지면 규칙 후보가 되고, 사용자가 채택할 때만 RULES.md에 들어간다 |
 
 규칙을 말로만 두지 않는다는 원칙([Design Philosophy 1](#1-llm의-지시-수행을-믿지-않는다))대로, 문장은 프롬프트에 두되 강제할 수 있는 것은 hook과 설정으로 옮겼습니다. Codex는 plan mode를 기본으로 켜는 공식 설정이 없어 안내만 합니다. 이 방식으로 같은 교정이 실제로 줄어드는지는 아직 재지 않았습니다. 두 모델의 시안을 대조한 설계 전체는 [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md)에 있습니다.
+
+### 설계 노트: scaling-agents 보고서를 읽고 우리 식으로 바꾼 것
+
+Anthropic Institute의 [Evidence from scaling agents at Anthropic](https://www.anthropic.com/institute/scaling-agents)(2026-12-15)는 사내에서 에이전트 4만 3천 개를 운영한 기록입니다. 보고서는 "에이전트를 여럿 붙이면 된다"고 말하지 않습니다. 오히려 에이전트가 늘수록 확인과 조율이 병목이 된다는 숫자가 많습니다. 배럭의 기록에 비춰 본 대응은 다음과 같습니다.
+
+| 보고서 | aib 1.12 |
+|---|---|
+| 10개 이상이 한 팀으로 일하는 에이전트가 1%에서 72%로 늘었다 — 서로 무엇을 하는지 알아야 일이 겹치지 않는다 | SESSIONS.md 행이 세션 파일의 Task와 마지막 요청 시각을 따라가고, 끝난 세션의 행은 지운다 |
+| 출력 토큰의 약 1/3이 확인에 쓰였고, 한 주 동안 나온 에이전트 결과물을 사람이 읽으려면 10주 이상 걸린다 | `aib verify`: 다른 클라이언트가 기록만 읽고 Done을 판정한다. 다시 실행하지 않는 두 번째 독자 |
+| 규칙 분쟁의 68%가 권한으로 끝났다 — 에이전트의 판단이 분명한 정책을 대신하지 못한다 | 적용 조건이 없는 규칙을 `rules check`·`rules candidates`가 경고 |
+| (이 맥에서 겪은 일) Codex 설정 모델이 계정 목록에 없어 요청마다 400 | `aib doctor`가 설정 모델을 계정 모델 목록과 대조 |
+| 소프트웨어 구현 과제의 팀 확장 계수가 0.38–0.69로 가장 낮았다. 더 좋은 모델 하나(1.9배)가 이전 모델 넷(1.4배)보다 빨랐다 | 에이전트를 늘리는 건 쪼개지는 조사·검사에, 구현은 좋은 모델 하나에 — council·verify는 검사 쪽에 쓴다 |
+
+효과는 아직 재지 않았습니다. 한 달 뒤 남아 있는 코드의 비율(보고서: 에이전트 75%, 사람 85%)을 출시 단위로 손으로 세어 볼 계획입니다. 승인 대기가 반복되는 세션을 경고하는 안은 기준이 될 숫자가 없어 보류했습니다. 설계와 근거: [docs/rfcs/v1.12-agent-team-lessons.md](docs/rfcs/v1.12-agent-team-lessons.md).
 
 ---
 
@@ -571,14 +600,15 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
 | `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
-| `aib rules candidates [--json]` | 두 세션에서 받은 교정 → 규칙 후보 (근거, 비슷한 규칙, repeat·ineffective·conflict) (v1.9) |
+| `aib rules candidates [--json]` | 두 세션에서 받은 교정 → 규칙 후보 (근거, 비슷한 규칙, repeat·ineffective·conflict) (v1.9). 적용 조건이 없으면 `no_condition` 경고 (v1.12, `rules check`도) |
+| `aib verify <id> [--by claude\|codex] [--model M] [--json]` | 다른 클라이언트가 세션 기록만 읽고 Done 충족을 판정 — `sessions/.checks/<id>.json` (v1.12) |
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
 | `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
-| `aib doctor` | aib·claude·codex 경로와 버전, 중복 설치, hook 상태, 최신 aib 여부 (v1.6.2), Homebrew tap 사본·옛 tap (v1.6.3), Claude 자동 메모리·Codex Memories (v1.9), 관련 기록 찾기 (v1.10). `--json`은 CommandCenter 첫 실행 화면용 (v1.9) |
+| `aib doctor` | aib·claude·codex 경로와 버전, 중복 설치, hook 상태, 최신 aib 여부 (v1.6.2), Homebrew tap 사본·옛 tap (v1.6.3), Claude 자동 메모리·Codex Memories (v1.9), 관련 기록 찾기 (v1.10), Codex 설정 모델이 계정 모델 목록에 있는지 (v1.12). `--json`은 CommandCenter 첫 실행 화면용 (v1.9) |
 | `aib install <claude\|codex>` | 없는 에이전트 CLI를 공식 방법으로 설치(묻고 진행) (v1.6.2) |
 | `aib update` | 새 aib가 나왔으면 Homebrew로 업데이트(묻고 진행, tap 갱신 포함) (v1.6.2), 설치된 버전 확인 (v1.6.3) |
 | `aib hooks codex install [--user\|path]` | Codex hook 설치 — `--user`는 모든 배럭(전역), path는 그 프로젝트만 |
