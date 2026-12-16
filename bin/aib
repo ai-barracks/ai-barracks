@@ -326,6 +326,51 @@ unregister_barrack() {
 }
 
 # --- Stale cleanup (>2h) ---
+# _cleanup_verdict <sid> <now_epoch> <year> <strict>: keep | reap (row leaves, file
+# marked interrupted) | drop (row leaves, file untouched).
+# Decision matrix (council FINAL): prefer process liveness over timestamp.
+#   file says ended -> drop  (the row is only left over; the file is already final)
+#   alive   -> keep, even past 2h (fixes 변종 E — never reap a live session), except
+#              when that process now maps to another session -> drop. One process
+#              can host sessions in turn (compaction, /clear, `claude rc`), so a live
+#              pid does not prove an older session is still going — nor that it ended,
+#              which is why its file is not rewritten.
+#   dead    -> reap immediately (confident phantom, even if < 2h)
+#   unknown -> legacy time rule (>2h) unless strict mode keeps no-sidecar rows
+_cleanup_verdict() {
+    local sid="$1" now_epoch="$2" year="$3" strict="$4" status last_update epoch
+    status="$(_aib_header_field "sessions/${sid}.md" Status 2>/dev/null)" || status=""
+    if [ -n "$status" ] && [ "$status" != active ]; then echo drop; return 0; fi
+    case "$(_session_is_alive "$sid")" in
+        alive) if _session_superseded "$sid"; then echo drop; else echo keep; fi
+               return 0 ;;
+        dead)  echo reap; return 0 ;;
+    esac
+    if [ -n "$strict" ]; then echo keep; return 0; fi
+    last_update=$(grep "^| ${sid} " "SESSIONS.md" | awk -F'|' '{print $5}' | tr -d ' ')
+    if [ -n "$last_update" ]; then
+        epoch=$(date -j -f "%Y-%m-%d %H:%M" "${year}-${last_update}" +%s 2>/dev/null \
+                || date -d "${year}-${last_update}" +%s 2>/dev/null || echo "0")
+        if [ "$epoch" -gt 0 ] && [ $((now_epoch - epoch)) -gt 7200 ]; then echo reap; return 0; fi
+    fi
+    echo keep
+}
+
+# _session_superseded <sid>: 0 when the process in the session's sidecar now maps
+# (sessions/.live/by-pid, same process incarnation by lstart) to a different session.
+# Missing or unreadable evidence is never a yes.
+_session_superseded() {
+    local sid="$1" f="sessions/.live/${1}.status" pid lstart map msid mlstart
+    pid="$(jq -r '.pid // empty' "$f" 2>/dev/null)" || return 1
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    lstart="$(jq -r '.lstart // empty' "$f" 2>/dev/null)" || return 1
+    map="sessions/.live/by-pid/${pid}.json"
+    [ -n "$lstart" ] && [ -f "$map" ] || return 1
+    msid="$(jq -r '.session_id // empty' "$map" 2>/dev/null)" || return 1
+    mlstart="$(jq -r '.lstart // empty' "$map" 2>/dev/null)" || return 1
+    [ -n "$msid" ] && [ "$msid" != "$sid" ] && [ "$mlstart" = "$lstart" ]
+}
+
 cleanup_stale() {
     [ ! -f "SESSIONS.md" ] && return 0
     local now_epoch year stale_ids=""
@@ -333,35 +378,14 @@ cleanup_stale() {
     year=$(date +%Y)
     local strict="${AIB_CLEANUP_REQUIRE_LIVENESS:-}"
 
-    # Decision matrix (council FINAL): prefer process liveness over timestamp.
-    #   alive   -> keep, even past 2h     (fixes 변종 E — never reap a live session)
-    #   dead    -> reap immediately        (confident phantom, even if < 2h)
-    #   unknown -> legacy time rule (>2h)  unless strict mode keeps no-sidecar rows
     for sid in $(grep "^| [a-z]" "SESSIONS.md" 2>/dev/null | awk -F'|' '{print $2}' | tr -d ' '); do
-        local liveness last_update epoch age_exceeded verdict
-        liveness="$(_session_is_alive "$sid")"
-
-        last_update=$(grep "^| ${sid} " "SESSIONS.md" | awk -F'|' '{print $5}' | tr -d ' ')
-        age_exceeded=0
-        if [ -n "$last_update" ]; then
-            epoch=$(date -j -f "%Y-%m-%d %H:%M" "${year}-${last_update}" +%s 2>/dev/null \
-                    || date -d "${year}-${last_update}" +%s 2>/dev/null || echo "0")
-            [ "$epoch" -gt 0 ] && [ $((now_epoch - epoch)) -gt 7200 ] && age_exceeded=1
-        fi
-
-        verdict=keep
-        case "$liveness" in
-            alive) verdict=keep ;;
-            dead)  verdict=reap ;;
-            *)     if [ -n "$strict" ]; then verdict=keep
-                   elif [ "$age_exceeded" = 1 ]; then verdict=reap
-                   else verdict=keep; fi ;;
+        local verdict
+        verdict="$(_cleanup_verdict "$sid" "$now_epoch" "$year" "$strict")"
+        case "$verdict" in
+            reap) stale_ids="${stale_ids} ${sid}"
+                  _mark_interrupted "$sid" ;;   # flip Status: active -> interrupted (idempotent)
+            drop) stale_ids="${stale_ids} ${sid}" ;;   # index row only; the file is left as is
         esac
-
-        if [ "$verdict" = reap ]; then
-            stale_ids="${stale_ids} ${sid}"
-            _mark_interrupted "$sid"   # flip Status: active -> interrupted (idempotent)
-        fi
     done
 
     # Remove reaped entries
