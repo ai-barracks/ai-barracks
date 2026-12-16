@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.12.1] - 2026-12-16
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+No `aib sync` needed (it only stamps `aib_version` in agent.yaml).
+
+### Fixed
+- **`aib doctor` waited forever on a client that never answers `--version`** (seen on a Mac right after 1.12.0: `codex --version` hung). Each `--version` is now cut at 10 seconds (`AIB_CLIENT_TIMEOUT`), and its answer is read from a file rather than a pipe, so a child the client leaves behind cannot hold doctor either. Doctor goes on to the lines after it and shows "(no answer to --version)" instead of "()". This also unblocks `aib doctor --json`, which CommandCenter 2.8 reads when it starts Codex with the model from config.toml, and `aib install` when the client is already installed.
+
 ## [1.12.0] - 2026-12-16
 
 Four lessons from the scaling-agents report ([Anthropic Institute, 2026-12-15](https://www.anthropic.com/institute/scaling-agents)): sessions see what the others are really doing, the other client reads a session's record against its Done, `aib doctor` checks the model Codex is set to, and rules that never say when they apply get a warning. Design: [docs/rfcs/v1.12-agent-team-lessons.md](docs/rfcs/v1.12-agent-team-lessons.md).

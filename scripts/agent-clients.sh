@@ -44,9 +44,16 @@ _aib_find_client() {
 }
 
 # A client that fails --version reports no version; it must not end aib doctor
-# (set -e) before the lines after it.
+# (set -e) before the lines after it. One that never answers (codex --version hung
+# on a Mac, 2026-12-16) is cut at AIB_CLIENT_TIMEOUT seconds (10). The answer goes
+# to a file, not a pipe: a child the client left behind could hold a pipe open.
 _aib_client_version() {
-    "$1" --version 2>/dev/null | head -1 || true
+    local out tout="${AIB_CLIENT_TIMEOUT:-10}"
+    case "$tout" in ''|*[!0-9]*) tout=10 ;; esac
+    out="$(mktemp "${TMPDIR:-/tmp}/aib-version.XXXXXX")" || return 0
+    perl -e 'alarm shift; exec @ARGV' "$tout" "$1" --version >"$out" 2>/dev/null </dev/null || true
+    head -1 "$out" 2>/dev/null || true
+    rm -f "$out"
 }
 
 # The command that installs <client> the official way, or nothing.
@@ -122,6 +129,7 @@ _aib_doctor_client() {
     while IFS= read -r path; do
         version="$(_aib_client_version "$path")"
         versions="$versions$version"$'\n'
+        [ -n "$version" ] || version="no answer to --version"
         if [ "$path" = "$(printf '%s\n' "$all" | head -1)" ]; then
             log_ok "$name: $path ($version) — aib runs this one"
         else
