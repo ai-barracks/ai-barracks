@@ -43,8 +43,10 @@ _aib_find_client() {
     echo "$first"
 }
 
+# A client that fails --version reports no version; it must not end aib doctor
+# (set -e) before the lines after it.
 _aib_client_version() {
-    "$1" --version 2>/dev/null | head -1
+    "$1" --version 2>/dev/null | head -1 || true
 }
 
 # The command that installs <client> the official way, or nothing.

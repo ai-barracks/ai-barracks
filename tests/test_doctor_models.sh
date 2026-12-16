@@ -20,6 +20,8 @@ case "$1 $2" in
 esac
 EOF
 chmod +x "$TMP/bin/codex"
+# A broken claude (fails --version) must not stop doctor before the Codex lines.
+printf '#!/bin/sh\nexit 99\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
 doctor() { PATH="$TMP/bin:$PATH" "$AIB" doctor "$@" 2>&1; }
 model_json() { PATH="$TMP/bin:$PATH" "$AIB" doctor --json 2>/dev/null | jq -c '.models.codex'; }
 
