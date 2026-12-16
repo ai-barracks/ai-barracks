@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"fx"}
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc 'cat .agents/skills/learning-mode/SKILL.md; ls sessions'","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_4","type":"agent_message","text":"Raft에 대해 현재 어느 정도 알고 계신가요?"}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}

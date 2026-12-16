@@ -1,0 +1,2 @@
+{"type":"thread.started","thread_id":"fx"}
+{"type":"turn.failed","error":{"message":"model_not_found"}}

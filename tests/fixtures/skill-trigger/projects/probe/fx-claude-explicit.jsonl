@@ -1,0 +1,2 @@
+{"type":"user","message":{"role":"user","content":"<command-name>/learning-mode</command-name>"}}
+{"type":"user","message":{"role":"user","content":[{"type":"text","text":"Base directory for this skill: /tmp/probe/.claude/skills/learning-mode\n\n# 학습 모드"}]}}
