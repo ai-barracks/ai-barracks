@@ -53,6 +53,21 @@ echo "$out" | grep -q 'not in' && fail "D: unreadable catalog must not be report
 [ "$(FAKE_CATALOG_FAIL=1 PATH="$TMP/bin:$PATH" "$AIB" doctor --json 2>/dev/null | jq -c '.models.codex.known')" = null ] \
     || fail "D: JSON known should be null"
 
+# F) a client whose --version never answers (seen 2026-12-16: codex --version hung on
+#    this Mac) must not hang doctor; the stub's child sleep also keeps any pipe open
+printf 'model="gpt-a"\n' > "$CODEX_HOME/config.toml"
+printf '#!/bin/sh\nsleep 30\n' > "$TMP/bin/claude"; chmod +x "$TMP/bin/claude"
+start=$SECONDS
+out="$(PATH="$TMP/bin:$PATH" AIB_CLIENT_TIMEOUT=2 perl -e 'alarm 25; exec @ARGV' "$AIB" doctor 2>&1)"
+[ $((SECONDS - start)) -lt 10 ] || fail "F: doctor waited $((SECONDS - start))s on a hung client"
+echo "$out" | grep -q "Codex model: gpt-a" || fail "F: doctor should go on past the hung client: $out"
+echo "$out" | grep -q 'Claude Code: .*(no answer to --version)' || fail "F: say the version was not answered, not '()': $out"
+start=$SECONDS
+json="$(PATH="$TMP/bin:$PATH" AIB_CLIENT_TIMEOUT=2 perl -e 'alarm 25; exec @ARGV' "$AIB" doctor --json 2>/dev/null)"
+[ $((SECONDS - start)) -lt 10 ] || fail "F: doctor --json waited $((SECONDS - start))s on a hung client"
+echo "$json" | jq -e '.models.codex.known == true' >/dev/null || fail "F: doctor --json should still answer: $json"
+printf '#!/bin/sh\nexit 99\n' > "$TMP/bin/claude"
+
 # E) codex not installed -> no model line at all
 rm "$TMP/bin/codex"
 out="$(PATH="/usr/bin:/bin" "$AIB" doctor 2>&1)"; echo "$out" | grep -q "Codex model" && fail "E: no codex means no model line"
