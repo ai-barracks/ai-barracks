@@ -153,6 +153,8 @@ cmd_hook_native_codex() (
     esac
     [ -f "$ctx" ] || exit 0
     AIB_LIVE_CLIENT=codex aib_live_write "$sid" "$state" "$event" native_hook || true
+    # 1.12: the SESSIONS.md row follows the session file at each request and turn end.
+    case "$event" in UserPromptSubmit|Stop) _aib_sessions_row_sync "$sid" 2>/dev/null || true ;; esac
     # 1.10 recall at a new request: outside the barrack lock (it only reads, and may
     # take a moment in a large barrack), as JSON (issue #30: Codex reads stdout as JSON).
     if [ "$event" = UserPromptSubmit ] && _aib_recall_enabled; then

@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.11.0"
+AIB_VERSION="1.12.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -92,6 +92,13 @@ else
     cmd_rules_adopt() { cmd_rules_candidates; }
     cmd_rules_dismiss() { cmd_rules_candidates; }
     _aib_repeat_report() { return 0; }
+fi
+# Cross-client check of a session's Done claim (aib 1.12.0): optional at load time.
+_AIB_VERIFY_SH="$(dirname "$TEMPLATE_DIR")/scripts/verify.sh"
+if [ -f "$_AIB_VERIFY_SH" ]; then
+    source "$_AIB_VERIFY_SH"
+else
+    cmd_verify() { echo "verify unavailable: ${_AIB_VERIFY_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 # Making and adding barracks (aib 1.9.0): defaults, init options and previews,
 # sync preview, barracks add, doctor --json. Plain `aib init` works without it.
@@ -326,6 +333,109 @@ unregister_barrack() {
 }
 
 # --- Stale cleanup (>2h) ---
+# _cleanup_verdict <sid> <now_epoch> <year> <strict>: keep | reap (row leaves, file
+# marked interrupted) | drop (row leaves, file untouched).
+# Decision matrix (council FINAL): prefer process liveness over timestamp.
+#   file says ended -> drop  (the row is only left over; the file is already final)
+#   alive   -> keep, even past 2h (fixes 변종 E — never reap a live session), except
+#              when that process now maps to another session -> drop. One process
+#              can host sessions in turn (compaction, /clear, `claude rc`), so a live
+#              pid does not prove an older session is still going — nor that it ended,
+#              which is why its file is not rewritten.
+#   dead    -> reap immediately (confident phantom, even if < 2h)
+#   unknown -> legacy time rule (>2h) unless strict mode keeps no-sidecar rows
+_cleanup_verdict() {
+    local sid="$1" now_epoch="$2" year="$3" strict="$4" status last_update epoch
+    status="$(_aib_header_field "sessions/${sid}.md" Status 2>/dev/null)" || status=""
+    if [ -n "$status" ] && [ "$status" != active ]; then echo drop; return 0; fi
+    case "$(_session_is_alive "$sid")" in
+        alive) if _session_superseded "$sid"; then echo drop; else echo keep; fi
+               return 0 ;;
+        dead)  echo reap; return 0 ;;
+    esac
+    if [ -n "$strict" ]; then echo keep; return 0; fi
+    last_update=$(grep "^| ${sid} " "SESSIONS.md" | awk -F'|' '{print $5}' | tr -d ' ')
+    if [ -n "$last_update" ]; then
+        epoch=$(date -j -f "%Y-%m-%d %H:%M" "${year}-${last_update}" +%s 2>/dev/null \
+                || date -d "${year}-${last_update}" +%s 2>/dev/null || echo "0")
+        if [ "$epoch" -gt 0 ] && [ $((now_epoch - epoch)) -gt 7200 ]; then echo reap; return 0; fi
+    fi
+    echo keep
+}
+
+# _session_superseded <sid>: 0 when the process in the session's sidecar now maps
+# (sessions/.live/by-pid, same process incarnation by lstart) to a different session.
+# Missing or unreadable evidence is never a yes.
+_session_superseded() {
+    local sid="$1" f="sessions/.live/${1}.status" pid lstart map msid mlstart
+    pid="$(jq -r '.pid // empty' "$f" 2>/dev/null)" || return 1
+    [[ "$pid" =~ ^[0-9]+$ ]] || return 1
+    lstart="$(jq -r '.lstart // empty' "$f" 2>/dev/null)" || return 1
+    map="sessions/.live/by-pid/${pid}.json"
+    [ -n "$lstart" ] && [ -f "$map" ] || return 1
+    msid="$(jq -r '.session_id // empty' "$map" 2>/dev/null)" || return 1
+    mlstart="$(jq -r '.lstart // empty' "$map" 2>/dev/null)" || return 1
+    [ -n "$msid" ] && [ "$msid" != "$sid" ] && [ "$mlstart" = "$lstart" ]
+}
+
+# _aib_sessions_row_sync <sid>: the SESSIONS.md row of a running session follows its
+# file (1.12). Working On = the session's Task once written (a pending Task keeps the
+# row's text, e.g. the `aib start` task); Last Update = now. Other sessions read this
+# table at start, so a row stuck at "(starting)" tells them nothing. A running
+# session whose row is gone (lost to another writer's unlocked rewrite) gets it back.
+# Best-effort and quiet: no session file or an odd row (a '|' inside a cell) leaves
+# the table alone.
+_aib_sessions_row_sync() {
+    local sid="${1:-}" task="" now tmp f add="" client started
+    f="sessions/${sid}.md"
+    [ -n "$sid" ] && [ -f SESSIONS.md ] && [ -f "$f" ] || return 0
+    if ! grep -q "^| ${sid} |" SESSIONS.md 2>/dev/null; then
+        [ "$(_aib_header_field "$f" Status 2>/dev/null)" = active ] || return 0
+        client="$(_aib_header_field "$f" Client 2>/dev/null)" || return 0
+        started="$(_aib_header_field "$f" Started 2>/dev/null)" || return 0
+        add="$(printf '%s\037%s' "${client//|//}" "${started#????-}")"
+    fi
+    task="$(_aib_header_field "$f" Task 2>/dev/null)" || task=""
+    [ "$task" = "(pending)" ] && task=""
+    # One table cell: '|' -> '/', at most 80 characters (perl counts characters, not bytes).
+    [ -z "$task" ] || task="$(printf '%s' "$task" | perl -Mutf8 -CS -ne \
+        's/\|/\//g; s/\s+/ /g; $_ = substr($_, 0, 79) . "…" if length($_) > 80; print' 2>/dev/null)" || task=""
+    now="${AIB_NOW_SHORT:-$(date '+%m-%d %H:%M')}"
+    # Other writers do not lock (SessionStart appends with `echo >>`), so rewrite
+    # only the file as read, and read again if it changed meanwhile (3 tries).
+    local snap tries=0
+    while [ "$tries" -lt 3 ]; do
+        tries=$((tries + 1))
+        snap="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
+        tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || { rm -f "$snap"; return 0; }
+        cp SESSIONS.md "$snap" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
+        SID="$sid" T="$task" N="$now" ADD="$add" awk -F'|' '
+            function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+            index($0, "| " ENVIRON["SID"] " |") == 1 { seen = 1 }
+            index($0, "| " ENVIRON["SID"] " |") == 1 && NF == 7 {
+                w = (ENVIRON["T"] != "") ? ENVIRON["T"] : trim($6)
+                printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], trim($3), trim($4), ENVIRON["N"], w
+                next }
+            { print }
+            END { if (!seen && ENVIRON["ADD"] != "") { split(ENVIRON["ADD"], a, "\037")
+                    printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], a[1], a[2], ENVIRON["N"],
+                        (ENVIRON["T"] != "") ? ENVIRON["T"] : "(starting)" } }' "$snap" > "$tmp" 2>/dev/null || { rm -f "$snap" "$tmp"; return 0; }
+        if cmp -s "$tmp" "$snap"; then rm -f "$snap" "$tmp"; return 0; fi   # nothing to change
+        if _aib_index_swap "$tmp" "$snap"; then rm -f "$snap"; return 0; fi
+        rm -f "$snap" "$tmp"
+    done
+    return 0
+}
+
+# _aib_index_swap <new> <as-read>: replace SESSIONS.md with <new> only if it still
+# equals <as-read>. Non-zero (nothing replaced) when another writer got there first.
+# The compare and the rename are not atomic together; the window is a few
+# microseconds instead of the whole rewrite.
+_aib_index_swap() {
+    cmp -s "$2" SESSIONS.md || return 1
+    mv "$1" SESSIONS.md
+}
+
 cleanup_stale() {
     [ ! -f "SESSIONS.md" ] && return 0
     local now_epoch year stale_ids=""
@@ -333,35 +443,14 @@ cleanup_stale() {
     year=$(date +%Y)
     local strict="${AIB_CLEANUP_REQUIRE_LIVENESS:-}"
 
-    # Decision matrix (council FINAL): prefer process liveness over timestamp.
-    #   alive   -> keep, even past 2h     (fixes 변종 E — never reap a live session)
-    #   dead    -> reap immediately        (confident phantom, even if < 2h)
-    #   unknown -> legacy time rule (>2h)  unless strict mode keeps no-sidecar rows
     for sid in $(grep "^| [a-z]" "SESSIONS.md" 2>/dev/null | awk -F'|' '{print $2}' | tr -d ' '); do
-        local liveness last_update epoch age_exceeded verdict
-        liveness="$(_session_is_alive "$sid")"
-
-        last_update=$(grep "^| ${sid} " "SESSIONS.md" | awk -F'|' '{print $5}' | tr -d ' ')
-        age_exceeded=0
-        if [ -n "$last_update" ]; then
-            epoch=$(date -j -f "%Y-%m-%d %H:%M" "${year}-${last_update}" +%s 2>/dev/null \
-                    || date -d "${year}-${last_update}" +%s 2>/dev/null || echo "0")
-            [ "$epoch" -gt 0 ] && [ $((now_epoch - epoch)) -gt 7200 ] && age_exceeded=1
-        fi
-
-        verdict=keep
-        case "$liveness" in
-            alive) verdict=keep ;;
-            dead)  verdict=reap ;;
-            *)     if [ -n "$strict" ]; then verdict=keep
-                   elif [ "$age_exceeded" = 1 ]; then verdict=reap
-                   else verdict=keep; fi ;;
+        local verdict
+        verdict="$(_cleanup_verdict "$sid" "$now_epoch" "$year" "$strict")"
+        case "$verdict" in
+            reap) stale_ids="${stale_ids} ${sid}"
+                  _mark_interrupted "$sid" ;;   # flip Status: active -> interrupted (idempotent)
+            drop) stale_ids="${stale_ids} ${sid}" ;;   # index row only; the file is left as is
         esac
-
-        if [ "$verdict" = reap ]; then
-            stale_ids="${stale_ids} ${sid}"
-            _mark_interrupted "$sid"   # flip Status: active -> interrupted (idempotent)
-        fi
     done
 
     # Remove reaped entries
@@ -943,6 +1032,9 @@ cmd_hook_event() {
         *)                       return 0 ;;
     esac
     AIB_LIVE_CLIENT="$client" aib_live_write "$sid" "$state" "$event" "$reason" || true
+    # 1.12: the index row follows the session file at each request and turn end (not
+    # at every tool call — that would rewrite the table all the time).
+    case "$event" in UserPromptSubmit|Stop) _aib_sessions_row_sync "$sid" 2>/dev/null || true ;; esac
     # After the liveness write, so a slow or failed search never costs the state.
     [ -z "$prompt_payload" ] || _aib_recall_hook_json "$client" "$sid" "$prompt_payload" 2>/dev/null || true
     return 0
@@ -3307,6 +3399,7 @@ case "${1:-}" in
         ;;
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
+    verify)  shift; cmd_verify "$@" ;;
     rules)
         shift
         case "${1:-}" in
@@ -3354,6 +3447,7 @@ case "${1:-}" in
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
+        echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
         echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"

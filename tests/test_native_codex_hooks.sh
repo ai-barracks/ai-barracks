@@ -24,7 +24,10 @@ sid2=$(ctx_of second)
 printf '\nUser log preserved\n' >> "sessions/$sid1.md"
 hook SessionStart one >/dev/null
 [ "$(grep -c '| codex-native-' SESSIONS.md)" = 2 ]; grep -q 'User log preserved' "sessions/$sid1.md"
+perl -i -pe 's/^- \*\*Task\*\*: .*/- **Task**: codex 표 갱신/' "sessions/$sid1.md"   # 1.12 row sync
 [ "$(hook Stop one)" = '{}' ]
+grep -qF "| $sid1 |" SESSIONS.md && grep "^| $sid1 |" SESSIONS.md | grep -qF '| codex 표 갱신 |' \
+    || { echo "Stop did not carry the Task into SESSIONS.md: $(grep "^| $sid1 |" SESSIONS.md)" >&2; exit 1; }
 jq -e '.state == "done"' "sessions/.live/$sid1.status" >/dev/null
 hook PermissionRequest two
 jq -e '.state == "blocked"' "sessions/.live/$sid2.status" >/dev/null

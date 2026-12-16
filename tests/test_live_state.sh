@@ -126,6 +126,56 @@ AIB_CLEANUP_REQUIRE_LIVENESS=1 cleanup_stale
 grep -q "legacy2" SESSIONS.md || fail "D: strict mode must keep no-sidecar legacy row"
 pass "cleanup_stale matrix: alive-keep / dead-reap / legacy-time / strict-keep"
 
+# ----- one live process, many sessions (compaction / clear / rc daemon) -----
+# A live pid proves the PROCESS is alive, not that every session it ever hosted is.
+# Rows whose process now maps to another session, or whose file says it ended, leave
+# the index — and only the index: the session file is never touched on this path.
+status_of() { grep -m1 '^- \*\*Status\*\*:' "sessions/$1.md" | sed 's/.*: //'; }
+mk_md() { printf -- '- **Ended**: %s\n- **Status**: %s\n' "$2" "$3" > "sessions/$1.md"; }
+# E) same alive pid, map now names the newer session -> older row leaves, its file stays active
+cs_reset
+printf '| oldsess | Claude | 01-01 | %s | t |\n| newsess | Claude | 01-01 | %s | t |\n' "$THREE_H_AGO" "$RECENT" > SESSIONS.md
+mk_md oldsess "(active)" active; mk_md newsess "(active)" active
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "oldsess" "working" "x" "x"
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "newsess" "working" "x" "x"
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" _aib_write_pid_map "newsess" claude
+cleanup_stale
+grep -q "| oldsess " SESSIONS.md && fail "E: row of a session superseded in the same live process must leave the index"
+grep -q "| newsess " SESSIONS.md || fail "E: the session the process maps to now must stay"
+[ "$(status_of oldsess)" = "active" ] || fail "E: superseded session file must not be rewritten (got $(status_of oldsess))"
+# F) alive pid mapped to itself, but its own file says it ended -> row leaves, file untouched
+cs_reset
+echo "| endedsess | Claude | 01-01 | $RECENT | t |" > SESSIONS.md
+mk_md endedsess "2026-12-10 13:34" completed
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "endedsess" "working" "x" "x"
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" _aib_write_pid_map "endedsess" claude
+cleanup_stale
+grep -q "| endedsess " SESSIONS.md && fail "F: row of a session whose file says it ended must leave the index"
+[ "$(status_of endedsess)" = "completed" ] || fail "F: ended session file must stay as written"
+# G) alive pid, no map at all (end hook cleared it) and file still active -> keep (no evidence)
+cs_reset
+echo "| nomapsess | Claude | 01-01 | $THREE_H_AGO | t |" > SESSIONS.md
+mk_md nomapsess "(active)" active
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "nomapsess" "working" "x" "x"
+cleanup_stale
+grep -q "| nomapsess " SESSIONS.md || fail "G: alive session with no map and an active file must stay"
+# H) map for the same pid number but another process incarnation (lstart differs) -> no evidence, keep
+cs_reset
+echo "| reusesess | Claude | 01-01 | $THREE_H_AGO | t |" > SESSIONS.md
+mk_md reusesess "(active)" active
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "reusesess" "working" "x" "x"
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="Mon Jan 1 00:00:00 2001" _aib_write_pid_map "othersess" claude
+cleanup_stale
+grep -q "| reusesess " SESSIONS.md || fail "H: a map from another incarnation of the pid is not evidence of supersession"
+# I) file without a Status line -> no evidence, keep
+cs_reset
+echo "| nostatus | Claude | 01-01 | $THREE_H_AGO | t |" > SESSIONS.md
+printf -- '- **Task**: x\n' > sessions/nostatus.md
+AIB_LIVE_PID="$selfp" AIB_LIVE_LSTART="$selfl" aib_live_write "nostatus" "working" "x" "x"
+cleanup_stale
+grep -q "| nostatus " SESSIONS.md || fail "I: a file without a Status line is not evidence the session ended"
+pass "cleanup_stale: superseded-in-process and ended rows leave the index; files untouched; no-evidence rows stay"
+
 # regression (Codex critical): cleanup_stale must SURVIVE `set -e` when age not exceeded / parse fails.
 # The `[ ] && [ ] && age_exceeded=1` statement returns 1 and kills hook_start under set -e.
 ( set -e; cs_reset; echo "| recentsess | C | 01-01 | $RECENT | t |" > SESSIONS.md; cleanup_stale ) \
@@ -226,11 +276,19 @@ HB="$(mktemp -d)"
   [ -f "sessions/.live/${s2}.status" ] || { echo "FAIL: second live sidecar missing: sessions/.live/${s2}.status"; exit 1; }
   [ "$(jq -r .session_id "sessions/.live/${s1}.status")" = "$s1" ] || { echo "FAIL: sidecar session_id mismatch for $s1"; exit 1; }
   [ "$(jq -r .session_id "sessions/.live/${s2}.status")" = "$s2" ] || { echo "FAIL: sidecar session_id mismatch for $s2"; exit 1; }
-  # SESSIONS.md must have exactly one row per session_id (distinct registry rows).
+  # Same process started s2 after s1 (compaction, /clear): only s2 stays in the index,
+  # and s1's file is left as it was (index-only cleanup).
   n1="$(grep -c "^| ${s1} " SESSIONS.md)"
   n2="$(grep -c "^| ${s2} " SESSIONS.md)"
-  [ "$n1" = "1" ] || { echo "FAIL: expected exactly 1 SESSIONS.md row for $s1, got $n1"; exit 1; }
+  [ "$n1" = "0" ] || { echo "FAIL: superseded $s1 should leave SESSIONS.md, got $n1 rows"; exit 1; }
   [ "$n2" = "1" ] || { echo "FAIL: expected exactly 1 SESSIONS.md row for $s2, got $n2"; exit 1; }
+  grep -q '^- \*\*Status\*\*: active' "sessions/${s1}.md" || { echo "FAIL: superseded $s1 file was rewritten"; exit 1; }
+  # Different processes: both sessions keep exactly one row each (distinct registry rows).
+  AIB_LIVE_PID=1 "$AIB_BIN" hook start claude >/dev/null
+  s3="$(cat sessions/.active)"
+  n2="$(grep -c "^| ${s2} " SESSIONS.md)"
+  n3="$(grep -c "^| ${s3} " SESSIONS.md)"
+  [ "$n2" = "1" ] && [ "$n3" = "1" ] || { echo "FAIL: rows of sessions in different processes: $s2=$n2 $s3=$n3"; exit 1; }
 ) || fail "AIB-001 integration: distinct session files per hook start"
 rm -rf "$HB"
 pass "AIB-001 integration: back-to-back hook starts produce distinct session files"

@@ -431,13 +431,16 @@ _aib_doctor_json() {
     declare -F _aib_recall_state >/dev/null && read -r rec rec_src <<<"$(_aib_recall_state)"
     jq -e '[.hooks.SessionStart[]?.hooks[]?.command] | any(. == "aib hook start claude")' "${AIB_CLAUDE_SETTINGS:-$HOME/.claude/settings.json}" >/dev/null 2>&1 && hooks_claude=true
     declare -F _aib_codex_user_hooks_file >/dev/null && _aib_codex_hooks_present "$(_aib_codex_user_hooks_file)" && hooks_codex=true
+    local xm_model="" xm_cfg="" xm_known=null
+    declare -F _aib_codex_model_state >/dev/null && IFS=$'\037' read -r xm_model xm_cfg xm_known <<<"$(_aib_codex_model_state)"
     jq -cn --arg aib "$AIB_VERSION" --arg aib_path "${SCRIPT_DIR:-}/aib" --arg jq "$(command -v jq)" \
         --arg claude "$claude" --arg claude_v "$([ -n "$claude" ] && _aib_client_version "$claude")" \
         --arg codex "$codex" --arg codex_v "$([ -n "$codex" ] && _aib_client_version "$codex")" \
         --argjson hc "$hooks_claude" --argjson hx "$hooks_codex" \
         --argjson cmem "$cmem" --arg cmem_src "$cmem_src" --arg mfile "$mfile" --argjson mbytes "$mbytes" \
         --argjson barrack "$([ -f agent.yaml ] && echo true || echo false)" \
-        --argjson xmem "$xmem" --arg xmem_src "$xmem_src" --argjson rec "$rec" --arg rec_src "$rec_src" '
+        --argjson xmem "$xmem" --arg xmem_src "$xmem_src" --argjson rec "$rec" --arg rec_src "$rec_src" \
+        --arg xm_model "$xm_model" --arg xm_cfg "$xm_cfg" --argjson xm_known "${xm_known:-null}" '
         {schema: 1, aib: {version: $aib, path: $aib_path}, jq: $jq,
          clients: {claude: (if $claude == "" then null else {path: $claude, version: $claude_v} end),
                    codex: (if $codex == "" then null else {path: $codex, version: $codex_v} end)},
@@ -445,7 +448,9 @@ _aib_doctor_json() {
          claude_auto_memory: {enabled: $cmem, source: $cmem_src, barrack: $barrack,
                               memory_md: $mfile, loaded_bytes: $mbytes},
          codex_memories: {enabled: $xmem, source: $xmem_src},
-         recall: {enabled: $rec, source: $rec_src}}'
+         recall: {enabled: $rec, source: $rec_src},
+         models: {codex: {configured: (if $xm_model == "" then null else $xm_model end), known: $xm_known,
+                          source: (if $xm_cfg == "" then null else $xm_cfg end)}}}'
 }
 
 _aib_doctor_memory_text() {

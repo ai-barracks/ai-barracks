@@ -43,8 +43,10 @@ _aib_find_client() {
     echo "$first"
 }
 
+# A client that fails --version reports no version; it must not end aib doctor
+# (set -e) before the lines after it.
 _aib_client_version() {
-    "$1" --version 2>/dev/null | head -1
+    "$1" --version 2>/dev/null | head -1 || true
 }
 
 # The command that installs <client> the official way, or nothing.
@@ -131,6 +133,49 @@ _aib_doctor_client() {
     fi
 }
 
+# The model Codex starts with: the top-level `model` of config.toml (a profile's
+# does not count). Echoes "<model><TAB><file>", or nothing when none is set.
+_aib_codex_config_model() {
+    local cfg="${CODEX_HOME:-$HOME/.codex}/config.toml"
+    [ -f "$cfg" ] || return 0
+    awk -v q="'" -v f="$cfg" '
+        /^[[:space:]]*\[/ { exit }
+        /^[[:space:]]*model[[:space:]]*=/ {
+            v = $0; sub(/^[^=]*=[[:space:]]*/, "", v)
+            c = substr(v, 1, 1)
+            if (c == "\"" || c == q) { v = substr(v, 2); sub(c ".*$", "", v) } else sub(/[[:space:]#].*$/, "", v)
+            if (v != "") print v "\t" f
+            exit }' "$cfg"
+}
+
+# 1.12: is the configured Codex model one this account can use? On 2026-12-16 a
+# model missing from the catalog made every `codex exec` fail with 400.
+# Echoes "<model>\037<file>\037<true|false|null>" (\037, as tabs collapse; null: not set, or the
+# catalog could not be read — never reported as wrong). 10 s at most.
+_aib_codex_model_state() {
+    local codex model="" cfg="" slugs
+    IFS=$'\t' read -r model cfg <<<"$(_aib_codex_config_model)" || true
+    [ -n "$model" ] || { printf '\037\037null\n'; return 0; }
+    codex="$(_aib_find_client codex 2>/dev/null)" || { printf '%s\037%s\037null\n' "$model" "$cfg"; return 0; }
+    slugs="$(perl -e 'alarm shift; exec @ARGV' 10 "$codex" debug models </dev/null 2>/dev/null \
+             | jq -r '.models[] | .slug // empty' 2>/dev/null)" || slugs=""
+    if [ -z "$slugs" ]; then printf '%s\037%s\037null\n' "$model" "$cfg"
+    elif printf '%s\n' "$slugs" | grep -qxF -- "$model"; then printf '%s\037%s\037true\n' "$model" "$cfg"
+    else printf '%s\037%s\037false\n' "$model" "$cfg"; fi
+}
+
+_aib_doctor_codex_model() {
+    local model cfg known
+    _aib_find_client codex >/dev/null 2>&1 || return 0
+    IFS=$'\037' read -r model cfg known <<<"$(_aib_codex_model_state)" || true
+    if [ -z "$model" ]; then log_info "Codex model: account default (no model in config.toml)"; return 0; fi
+    case "$known" in
+        true)  log_ok "Codex model: $model ($cfg)" ;;
+        false) log_warn "Codex model: $model is not in this account's model list ($cfg) — codex fails with it. Pick one from \`codex debug models\` or remove the line" ;;
+        *)     log_info "Codex model: $model — not checked (codex could not list its models)" ;;
+    esac
+}
+
 # aib doctor: what aib and CommandCenter will run on this Mac.
 cmd_doctor() {
     if [ "${1:-}" = --json ]; then
@@ -141,6 +186,7 @@ cmd_doctor() {
     if command -v jq >/dev/null 2>&1; then log_ok "jq: $(command -v jq)"; else log_err "jq: not installed (brew install jq)"; fi
     _aib_doctor_client claude
     _aib_doctor_client codex
+    _aib_doctor_codex_model
     _aib_doctor_hooks
     # 1.9.0: memory features that keep learning outside RULES.md.
     if declare -F _aib_doctor_memory_text >/dev/null; then _aib_doctor_memory_text; fi
