@@ -20,6 +20,7 @@ brew update && brew upgrade ai-barracks   # or: aib update
 
 ### Fixed
 - **SESSIONS.md showed `(starting)` forever**: the row's Working On and Last Update were written once at start. Now each request and each turn end (Claude hook, Codex native hook) sets Working On to the session file's Task (a `(pending)` Task keeps the row's text) and Last Update to the time. One cell: `|` becomes `/`, cut at 80 characters.
+- **`aib doctor` stopped at a broken client**: a claude or codex that fails `--version` ended doctor (set -e) before the lines after it. It now reports no version and goes on.
 - **Rows of sessions that ended stayed in SESSIONS.md** (bug J): when one process moved on to another session (compaction, `/clear`), its live pid kept the old row. A row now leaves the index when its file says the session ended, or when its process now maps to another session (same process incarnation). The session file is left as it is on this path.
 
 ## [1.11.0] - 2026-12-16
