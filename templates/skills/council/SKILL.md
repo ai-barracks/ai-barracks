@@ -1,43 +1,44 @@
 ---
 name: council
-description: "Use when an architectural decision, technology comparison, critical code review, or any high-stakes choice would benefit from cross-validation by independent LLMs. Uses the installed Claude/Codex runtime defaults unless explicitly overridden; Gemini is optional via `--gemini`. Triggers a multi-round debate via upstream `ai-barracks/scripts/council.sh`."
-argument-hint: "<topic> [-m debate|adversarial|pipeline] [-r rounds] [--consensus N]"
-allowed-tools: Bash(./scripts/council.sh *), Bash(council.sh *), Read, Write
+description: "되돌리기 어려운 설계·기술 선택이나 중대한 코드 리뷰처럼, 독립된 LLM(Claude·Codex)의 교차 검토가 도움이 될 때 실행을 제안한다. 사용자가 'council 돌려줘', '여러 LLM 의견 들어보자'라고 하면 실행한다. 몇 분과 많은 토큰이 들어 사소한 결정에는 쓰지 않는다. (council, cross-review by multiple LLMs)"
+argument-hint: "<topic> [-m debate|adversarial|pipeline] [-r rounds]"
+allowed-tools: Bash(aib council *), Read, Write
 aib_version: "1.1"
-upstream: "ai-barracks/scripts/council.sh"
+upstream: "aib council"
 growth_origin: "manual"
 ---
 
 # LLM Council — 멀티라운드 교차 리뷰
 
-기본 2개 AI(Claude Code, Codex CLI — 모델/effort는 runtime 기본값)가 같은 주제를 두고 멀티라운드 디베이트한 뒤 합의안을 도출한다. Gemini는 현재 기본 제외이며 필요 시 `--gemini`로 포함한다. ai-barracks v1.1 표준 스킬의 reference 구현 — Anthropic Agent Skills 호환 frontmatter + ai-barracks 확장 필드 사용.
+Claude Code와 Codex CLI(모델과 effort는 각 CLI의 기본값)가 같은 주제를 두고 여러 라운드 토론한 뒤 합의안을 낸다. Gemini는 기본에서 빠져 있고 `--gemini`로 넣는다.
 
-## When to Invoke
+## 언제
 
-- 아키텍처/기술 비교 결정 (예: REST vs gRPC, Kafka vs Pulsar)
-- 단일 LLM이 놓칠 수 있는 critical code review
-- 사용자가 "council 돌려봐", "여러 LLM 의견 들어보자" 요청 시
-- ai-barracks 프로토콜·스펙 변경처럼 영향 범위가 큰 결정
+- 되돌리기 어려운 설계·기술 선택(예: 이벤트 버스를 Kafka와 Pulsar 중 하나로), 여러 배럭·사용자에게 영향을 주는 규칙·형식 변경
+- 한 모델이 놓칠 수 있는 중대한 코드 리뷰
+- 사용자가 "council 돌려줘", "여러 LLM 의견 들어보자"라고 할 때
 
-## How to Run
+사용자가 요청하지 않았으면 먼저 한 줄로 제안하고("이 결정은 council로 교차 검토할 만합니다 — 몇 분과 토큰이 듭니다. 돌릴까요?") 동의를 받은 뒤 실행한다. 주제가 없으면 먼저 묻는다.
 
-스크립트는 upstream `ai-barracks/scripts/council.sh`에 있다. 배럭 컨텍스트에서 호출:
+## 실행
 
 ```bash
-# 기본 debate (2라운드)
-council.sh "REST vs gRPC for internal service mesh"
-
-# adversarial (반대론자 순환, 3라운드)
-council.sh -m adversarial -r 3 "Kafka vs Pulsar for event streaming"
-
-# pipeline (역할 분담)
-council.sh -m pipeline "ClickHouse 마이그레이션 전략"
-
-# 합의도 임계값 + JSON 출력
-council.sh --consensus 90 --json "ai-barracks v1.1 skills 스펙 검토"
+aib council -o sessions/<세션ID>.council-<주제>.md "REST vs gRPC for internal service mesh"
+aib council -m adversarial -r 3 -o sessions/<세션ID>.council-<주제>.md "Kafka vs Pulsar for event streaming"
+aib council -m pipeline -o sessions/<세션ID>.council-<주제>.md "ClickHouse 마이그레이션 전략"
 ```
 
-인자가 없으면 사용자에게 토론 주제를 먼저 묻는다.
+- 결과 파일은 세션 파일 옆에 둔다(`-o`). 끝나면 그 파일을 읽어 요약하고 세션 `## Log`에 경로를 적는다.
+- **Claude Code**: 몇 분 걸리고 명령 실행은 기본 2분에 끊긴다. 백그라운드로 실행하고 끝났다는 알림을 기다린다.
+- **Codex**: 기본 샌드박스(`workspace-write`) 안에서는 Claude 참가자가 로그인 정보를 읽지 못해 `Not logged in`으로 빠진다. 샌드박스 밖 실행 승인을 요청해 실행한다. 승인을 요청할 수 없으면(승인 정책 `never`) 사용자에게 터미널에서 같은 명령을 직접 실행하도록 안내한다.
+
+## 결과 읽기
+
+| 종료 코드 | 뜻 | 보고 |
+|-----------|----|------|
+| 0 | 합의안이 나옴 | 합의안과 남은 이견을 요약 |
+| exit 2·3 | 유효한 응답이 2개 미만이라 합의 불가 | 합의로 보고하지 않는다. 받은 응답만 참고로 전하고, 빠진 참가자와 이유(로그인·사용 한도·시간 초과)를 알린다 |
+| 그 밖 | 실행 오류 | 오류를 그대로 알린다 |
 
 ## Modes
 
@@ -50,21 +51,20 @@ council.sh --consensus 90 --json "ai-barracks v1.1 skills 스펙 검토"
 ## Outputs
 
 - `stdout`: 라운드별 응답 + 최종 합의안
-- `--output FILE`: 마크다운으로 저장 (세션 로그 첨부 권장)
-- `--json`: manifest + synthesis 구조화 출력 (자동화 파이프라인용)
+- `-o FILE`: 마크다운으로 저장
+- `--json`: manifest + synthesis 구조화 출력 (자동화용)
 
 ## Constraints
 
-- 기본 실행에는 Claude/Codex CLI가 설치·인증되어 있어야 함 (`--gemini` 사용 시 Gemini CLI도 필요)
-- 기본 타임아웃 300초 (대형 토픽은 `--timeout` 상향 필요)
-- 멀티라운드는 토큰 비용이 크다 — 사소한 결정에는 사용 자제
+- Claude·Codex CLI가 설치·로그인되어 있어야 한다(`--gemini`면 Gemini CLI도).
+- 참가자 기본 타임아웃 300초(큰 주제는 `--timeout`으로 늘린다).
+- 여러 라운드는 토큰 비용이 크다 — 사소한 결정에는 쓰지 않는다.
 
 ## Why This Skill Exists in ai-barracks
 
-ai-barracks 철학상 "성장하는 배럭"은 단일 모델 의견에 갇히지 않아야 한다. council은 배럭이 자기 고집(model bias)을 외부 시각으로 검증하는 메타 도구. RFC 0.1.0에서 council을 첫 reference skill로 채택한 이유: 도메인 중립적이고, 모든 배럭에서 재사용 가능하며, ai-barracks의 "다중 시각" 가치관과 정렬된다.
+"성장하는 배럭"은 한 모델의 의견에 갇히지 않아야 한다. council은 배럭이 자기 고집(model bias)을 다른 모델의 시각으로 검증하는 도구다. 도메인 중립적이고 모든 배럭에서 재사용할 수 있어 첫 기본 스킬이 되었다.
 
 ## See Also
 
-- RFC: [wiki/topics/aib-v1.1-skills-rfc.md](../../wiki/topics/aib-v1.1-skills-rfc.md)
-- Upstream: `ai-barracks/scripts/council.sh`
-- 표준: [Anthropic Agent Skills](https://www.anthropic.com/engineering/equipping-agents-for-the-real-world-with-agent-skills)
+- 스킬 구조: [docs/rfcs/v1.1-skills.md](https://github.com/ai-barracks/ai-barracks/blob/main/docs/rfcs/v1.1-skills.md)
+- 기본 스킬 갱신·발동: [docs/rfcs/v1.11-default-skills.md](https://github.com/ai-barracks/ai-barracks/blob/main/docs/rfcs/v1.11-default-skills.md)
