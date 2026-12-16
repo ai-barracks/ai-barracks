@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# 1.12: `aib verify <session>` — the other client reads a session's record (Task, Done,
+# Check, Log, Decisions, Retries) and says whether the record backs the Done claim.
+# No tools, no files, no hooks (council's flags); the result goes to
+# sessions/.checks/<id>.json and the session file (RECORD) is never touched.
+set -uo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+AIB="$ROOT/bin/aib"
+fail() { echo "FAIL: $1"; exit 1; }
+TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
+export HOME="$TMP/home" AIB_CODEX_HOOKS=0 AIB_NO_UPDATE_CHECK=1 AIB_CLAUDE_SETTINGS="$TMP/home/claude-settings.json" \
+       AIB_LIVE_PID=$$ AIB_LIVE_LSTART="test" CODEX_HOME="$TMP/codex-home" AIB_CLIENT_DIRS="$TMP/bin"
+mkdir -p "$HOME" "$TMP/bin"
+"$AIB" init "$TMP/b" </dev/null >/dev/null 2>&1 || fail "init"
+cd "$TMP/b" || fail cd
+
+# Stubs: record argv and cwd, answer with $FAKE_ANSWER (the model's text).
+for c in claude codex; do
+cat > "$TMP/bin/$c" <<EOF
+#!/bin/bash
+printf '%s\n' "\$PWD" > "$TMP/$c.cwd"; printf '%s\n' "\$@" > "$TMP/$c.args"
+[ -n "\${FAKE_FAIL:-}" ] && { echo "boom" >&2; exit 2; }
+if [ "$c" = claude ]; then
+  jq -cn --arg r "\$FAKE_ANSWER" '{type:"result",subtype:"success",is_error:false,result:\$r,usage:{input_tokens:5,output_tokens:7}}'
+else
+  echo '{"type":"thread.started"}'; echo '{"type":"turn.started"}'
+  jq -cn --arg r "\$FAKE_ANSWER" '{type:"item.completed",item:{type:"agent_message",text:\$r}}'
+  echo '{"type":"turn.completed","usage":{"input_tokens":5,"output_tokens":7}}'
+fi
+EOF
+chmod +x "$TMP/bin/$c"
+done
+export PATH="$TMP/bin:$PATH"
+
+mk() {  # <sid> <client> <done> <check>
+    cat > "sessions/$1.md" <<EOF
+# Session: $1
+
+- **Client**: $2
+- **Started**: 2026-12-16 09:00
+- **Ended**: 2026-12-16 10:00
+- **Status**: completed
+- **Task**: 출시 노트 고치기
+- **Done**: $3
+- **Check**: $4
+
+## Log
+- [09:30] 노트 수정 → 커밋 abc123
+- [09:50] 시험 실행 → 12/12 통과
+
+## Decisions
+- 내부 변경은 빼기로 함
+
+## Retries
+EOF
+}
+mk claude-20261216-090000-aaaa "Claude Code" "CHANGELOG에 1.12 항목이 있고 시험이 통과" "tests/run.sh → 통과"
+before="$(shasum "sessions/claude-20261216-090000-aaaa.md")"
+
+# A) a Claude session is checked by Codex, with council's no-tool flags, outside the barrack
+export FAKE_ANSWER='판정은 다음과 같습니다.
+```json
+{"verdict":"met","summary":"기록이 Done과 Check 결과를 뒷받침합니다.","gaps":[]}
+```'
+out="$("$AIB" verify claude-20261216-090000-aaaa --json)" || fail "A: verify failed: $out"
+[ "$(jq -r .verdict <<<"$out")" = met ] || fail "A: verdict: $out"
+[ "$(jq -r .by <<<"$out")" = codex ] || fail "A: a Claude session should be checked by Codex: $out"
+rec="sessions/.checks/claude-20261216-090000-aaaa.json"
+[ -f "$rec" ] || fail "A: no record at $rec"
+jq -e '.schema == 1 and .session_id == "claude-20261216-090000-aaaa" and .done == "CHANGELOG에 1.12 항목이 있고 시험이 통과"
+       and .check == "tests/run.sh → 통과" and (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"))' "$rec" >/dev/null \
+    || fail "A: record shape: $(cat "$rec")"
+[ "$(cat "$TMP/codex.cwd")" != "$TMP/b" ] || fail "A: the checker must not run inside the barrack (its hooks would start a session)"
+for flag in --ignore-user-config --sandbox read-only --ephemeral shell_tool; do
+    grep -qx -- "$flag" "$TMP/codex.args" || fail "A: codex should get $flag: $(tr '\n' ' ' < "$TMP/codex.args")"
+done
+grep -q 'CHANGELOG에 1.12 항목이 있고' "$TMP/codex.args" || fail "A: the prompt should carry the Done text"
+grep -q '시험 실행 → 12/12 통과' "$TMP/codex.args" || fail "A: the prompt should carry the Log"
+[ "$(shasum "sessions/claude-20261216-090000-aaaa.md")" = "$before" ] || fail "A: the session file must not change"
+pass_a=1
+
+# B) a Codex session is checked by Claude; text output names the verdict and gaps
+mk codex-native-1234 "Codex CLI" "README 갱신" "화면 확인"
+export FAKE_ANSWER='{"verdict":"not_met","summary":"README 수정 기록이 없습니다.","gaps":["README 변경이 Log에 없음"]}'
+out="$("$AIB" verify codex-native-1234 2>&1)" || fail "B: verify failed: $out"
+echo "$out" | grep -q 'not_met' && echo "$out" | grep -q 'README 변경이 Log에 없음' || fail "B: text output: $out"
+grep -qx -- '--tools' "$TMP/claude.args" && grep -qx -- '{"disableAllHooks":true}' "$TMP/claude.args" \
+    || fail "B: claude should run with no tools and no hooks: $(tr '\n' ' ' < "$TMP/claude.args")"
+[ "$(jq -r .by sessions/.checks/codex-native-1234.json)" = claude ] || fail "B: checked by claude"
+
+# C) --by overrides; --model is passed through
+"$AIB" verify codex-native-1234 --by codex --model gpt-x --json >/dev/null || fail "C: --by codex"
+grep -qx -- 'gpt-x' "$TMP/codex.args" || fail "C: --model should reach codex"
+[ "$(jq -r '.by + " " + .model' sessions/.checks/codex-native-1234.json)" = "codex gpt-x" ] || fail "C: record by/model"
+
+# D) a malformed answer or a failed client records nothing and exits non-zero
+rm -f sessions/.checks/claude-20261216-090000-aaaa.json
+FAKE_ANSWER='잘 모르겠습니다' "$AIB" verify claude-20261216-090000-aaaa >/dev/null 2>&1 && fail "D: a non-JSON answer must fail"
+FAKE_ANSWER='{"verdict":"maybe","summary":"x","gaps":[]}' "$AIB" verify claude-20261216-090000-aaaa >/dev/null 2>&1 && fail "D: an unknown verdict must fail"
+FAKE_FAIL=1 "$AIB" verify claude-20261216-090000-aaaa >/dev/null 2>&1 && fail "D: a failed client must fail"
+[ ! -f sessions/.checks/claude-20261216-090000-aaaa.json ] || fail "D: nothing should be recorded on failure"
+
+# E) nothing to check, or no such session -> refused before any client runs
+mk claude-20261216-110000-bbbb "Claude Code" "(pending)" "(pending)"
+rm -f "$TMP/codex.args"
+"$AIB" verify claude-20261216-110000-bbbb >/dev/null 2>&1 && fail "E: a session with no Done must be refused"
+"$AIB" verify ../../etc/passwd >/dev/null 2>&1 && fail "E: a path is not a session id"
+"$AIB" verify claude-nosuch >/dev/null 2>&1 && fail "E: an unknown session must be refused"
+[ ! -f "$TMP/codex.args" ] || fail "E: no client should run for a refused request"
+
+[ -n "${pass_a:-}" ] && echo "PASS: aib verify — other client, no tools, record kept apart, failures record nothing"

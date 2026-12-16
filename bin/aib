@@ -93,6 +93,13 @@ else
     cmd_rules_dismiss() { cmd_rules_candidates; }
     _aib_repeat_report() { return 0; }
 fi
+# Cross-client check of a session's Done claim (aib 1.12.0): optional at load time.
+_AIB_VERIFY_SH="$(dirname "$TEMPLATE_DIR")/scripts/verify.sh"
+if [ -f "$_AIB_VERIFY_SH" ]; then
+    source "$_AIB_VERIFY_SH"
+else
+    cmd_verify() { echo "verify unavailable: ${_AIB_VERIFY_SH} missing (reinstall aib)" >&2; return 1; }
+fi
 # Making and adding barracks (aib 1.9.0): defaults, init options and previews,
 # sync preview, barracks add, doctor --json. Plain `aib init` works without it.
 _AIB_SETUP_SH="$(dirname "$TEMPLATE_DIR")/scripts/barrack-setup.sh"
@@ -3364,6 +3371,7 @@ case "${1:-}" in
         ;;
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
+    verify)  shift; cmd_verify "$@" ;;
     rules)
         shift
         case "${1:-}" in
@@ -3411,6 +3419,7 @@ case "${1:-}" in
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
+        echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
         echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"
