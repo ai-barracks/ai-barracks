@@ -99,6 +99,8 @@ cmd_verify() {
     _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
     file="sessions/${sid}.md"
     [ -f "$file" ] && [ ! -L "$file" ] || { log_err "No session file: $file"; return 1; }
+    # Never write through a link out of the barrack (native-codex.sh refuses the same).
+    [ ! -L sessions ] && [ ! -L "$_AIB_VERIFY_DIR" ] || { log_err "Refusing a symlinked ${_AIB_VERIFY_DIR}"; return 1; }
     done="$(_aib_header_field "$file" Done 2>/dev/null)" || done=""
     check="$(_aib_header_field "$file" Check 2>/dev/null)" || check=""
     case "$done" in ""|"(pending)") log_err "$sid has no Done written — nothing to check"; return 1 ;; esac

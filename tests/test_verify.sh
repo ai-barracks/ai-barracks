@@ -108,4 +108,11 @@ rm -f "$TMP/codex.args"
 "$AIB" verify claude-nosuch >/dev/null 2>&1 && fail "E: an unknown session must be refused"
 [ ! -f "$TMP/codex.args" ] || fail "E: no client should run for a refused request"
 
+# F) a symlinked sessions/.checks would write outside the barrack -> refused, nothing written there
+mkdir -p "$TMP/outside"; rm -rf sessions/.checks; ln -s "$TMP/outside" sessions/.checks
+export FAKE_ANSWER='{"verdict":"met","summary":"ok","gaps":[]}'
+"$AIB" verify claude-20261216-090000-aaaa >/dev/null 2>&1 && fail "F: a symlinked .checks must be refused"
+[ -z "$(ls -A "$TMP/outside")" ] || fail "F: wrote through the symlink: $(ls -A "$TMP/outside")"
+rm sessions/.checks
+
 [ -n "${pass_a:-}" ] && echo "PASS: aib verify — other client, no tools, record kept apart, failures record nothing"
