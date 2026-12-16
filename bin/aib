@@ -371,6 +371,36 @@ _session_superseded() {
     [ -n "$msid" ] && [ "$msid" != "$sid" ] && [ "$mlstart" = "$lstart" ]
 }
 
+# _aib_sessions_row_sync <sid>: the SESSIONS.md row of a running session follows its
+# file (1.12). Working On = the session's Task once written (a pending Task keeps the
+# row's text, e.g. the `aib start` task); Last Update = now. Other sessions read this
+# table at start, so a row stuck at "(starting)" tells them nothing. Best-effort and
+# quiet: no row, no file or an odd row (a '|' inside a cell) leaves the table alone.
+_aib_sessions_row_sync() {
+    local sid="${1:-}" task="" now tmp
+    [ -n "$sid" ] && [ -f SESSIONS.md ] || return 0
+    grep -q "^| ${sid} |" SESSIONS.md 2>/dev/null || return 0
+    task="$(_aib_header_field "sessions/${sid}.md" Task 2>/dev/null)" || task=""
+    [ "$task" = "(pending)" ] && task=""
+    # One table cell: '|' -> '/', at most 80 characters (perl counts characters, not bytes).
+    [ -z "$task" ] || task="$(printf '%s' "$task" | perl -Mutf8 -CS -ne \
+        's/\|/\//g; s/\s+/ /g; $_ = substr($_, 0, 79) . "…" if length($_) > 80; print' 2>/dev/null)" || task=""
+    now="${AIB_NOW_SHORT:-$(date '+%m-%d %H:%M')}"
+    tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
+    if SID="$sid" T="$task" N="$now" awk -F'|' '
+        function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+        index($0, "| " ENVIRON["SID"] " |") == 1 && NF == 7 {
+            w = (ENVIRON["T"] != "") ? ENVIRON["T"] : trim($6)
+            printf "| %s | %s | %s | %s | %s |\n", ENVIRON["SID"], trim($3), trim($4), ENVIRON["N"], w
+            next }
+        { print }' SESSIONS.md > "$tmp" 2>/dev/null && ! cmp -s "$tmp" SESSIONS.md; then
+        mv "$tmp" SESSIONS.md
+    else
+        rm -f "$tmp"
+    fi
+    return 0
+}
+
 cleanup_stale() {
     [ ! -f "SESSIONS.md" ] && return 0
     local now_epoch year stale_ids=""
@@ -967,6 +997,9 @@ cmd_hook_event() {
         *)                       return 0 ;;
     esac
     AIB_LIVE_CLIENT="$client" aib_live_write "$sid" "$state" "$event" "$reason" || true
+    # 1.12: the index row follows the session file at each request and turn end (not
+    # at every tool call — that would rewrite the table all the time).
+    case "$event" in UserPromptSubmit|Stop) _aib_sessions_row_sync "$sid" 2>/dev/null || true ;; esac
     # After the liveness write, so a slow or failed search never costs the state.
     [ -z "$prompt_payload" ] || _aib_recall_hook_json "$client" "$sid" "$prompt_payload" 2>/dev/null || true
     return 0
