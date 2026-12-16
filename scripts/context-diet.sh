@@ -162,6 +162,20 @@ cmd_context_budget() {
 _RULES_CHECK_MIN=0.1    # similarity = score / best possible score; also >= half of the top match
 # (2026-11-30 measured: paraphrases of a rule 0.12-0.36, unrelated text <= 0.02)
 _RULES_CHECK_LIMIT_BYTES=600
+# 1.12: does a rule say when it applies? A rule with no condition is the kind people
+# settle by authority when two rules disagree (scaling-agents report, 2026-12-15).
+# Advisory: a "조건: … / 행동: …" text answers by its 조건 part; other text by a
+# condition word (…할 때, …면, 경우, 전에·후에, …에서, when, if, before…).
+_RULES_COND_JQ='
+def aib_cond_none: test("^[(（]?(없음|없다|해당 ?없음|항상|언제나|always|none|n/?a|-)?[)）]?$"; "i");
+def aib_has_condition:
+  if test("^\\s*(조건|condition|when)\\s*:"; "i")
+  then (capture("^\\s*(?:조건|condition|when)\\s*:\\s*(?<c>[^/]*)"; "i").c | gsub("^\\s+|\\s+$"; "") | aib_cond_none | not)
+  else test("때|경우|전에|전엔|후에|뒤에|다음에|마다|동안|중에|에서|면[ ,.]|면$|시에|\\s시[ ,]|(?i:\\b(when|whenever|if|unless|before|after|while|during|once|until)\\b)")
+  end;
+def aib_candidate_has_condition:
+  if (.condition // "") != "" then (.condition | gsub("^\\s+|\\s+$"; "") | aib_cond_none | not)
+  else (.rule | aib_has_condition) end;'
 
 _rules_check_json() {
     local text="$1" limit="$2" perl="${AIB_PERL:-perl}" script aliases="" ranked bytes
@@ -175,9 +189,9 @@ _rules_check_json() {
         ranked='{"items":[],"max_score":0}'
     fi
     jq -c --argjson b "$bytes" --argjson lim "$_RULES_CHECK_LIMIT_BYTES" --argjson min "$_RULES_CHECK_MIN" --argjson n "$limit" \
-        --argjson rb "$(_rules_budget_json 1)" '
+        --argjson rb "$(_rules_budget_json 1)" --arg text "$text" "$_RULES_COND_JQ"'
         .max_score as $m
-        | {schema: 1, bytes: $b, over_limit: ($b > $lim),
+        | {schema: 1, bytes: $b, over_limit: ($b > $lim), no_condition: ($text | aib_has_condition | not),
            budget: {bytes: $rb.bytes, max: $rb.max, after: ($rb.bytes + $b + 1), over: ($rb.bytes + $b + 1 > $rb.max),
                     retire: ($rb.oldest[0] // null)},
            similar: ([.items[] | select($m > 0) | . + {similarity: ((.score / $m * 100 | round) / 100)}]
@@ -204,6 +218,7 @@ cmd_rules_check() {
     if $json; then printf '%s\n' "$out"; return 0; fi
     jq -r --argjson lim "$_RULES_CHECK_LIMIT_BYTES" '
         (if .over_limit then "warn: \(.bytes) bytes > \($lim) — 줄이거나, 상세는 wiki 토픽으로 옮기고 포인터만 남기세요" else empty end),
+        (if .no_condition then "warn: 적용 조건이 안 보입니다 — \"…할 때\"·\"…에서\"처럼 언제 따르는지 붙이면 다른 규칙과 부딪힐 때 가리기 쉽습니다" else empty end),
         (if .budget.over then "warn: RULES.md가 상한을 넘습니다(지금 \(.budget.bytes) + 새 \(.bytes) + 줄바꿈 1 = \(.budget.after) > \(.budget.max) bytes) — 넣으려면 은퇴할 규칙 하나를 함께 검토하세요"
              + (if .budget.retire then ": RULES.md:\(.budget.retire.line) (\(.budget.retire.date // "날짜 없음"), \(.budget.retire.from))" else "" end)
          else empty end),
@@ -234,9 +249,10 @@ _rules_candidates_json() {
         _rules_files_with_corrections)
     out=$("$perl" "$(_rules_review_script)" --rules "$rules" --aliases "$aliases" --decisions "$dec" \
               ${min[@]+"${min[@]}"} -- ${files[@]+"${files[@]}"}) || return 3
-    jq -c --argjson rb "$(_rules_budget_json 1)" --argjson lim "$_RULES_CHECK_LIMIT_BYTES" '
+    jq -c --argjson rb "$(_rules_budget_json 1)" --argjson lim "$_RULES_CHECK_LIMIT_BYTES" "$_RULES_COND_JQ"'
         . + {rules_budget: $rb}
-        | .candidates |= map(. + {bytes: (.rule | utf8bytelength), over_limit: ((.rule | utf8bytelength) > $lim)})' <<<"$out"
+        | .candidates |= map(. + {bytes: (.rule | utf8bytelength), over_limit: ((.rule | utf8bytelength) > $lim),
+                                  no_condition: (aib_candidate_has_condition | not)})' <<<"$out"
 }
 
 _rules_files_with_corrections() {
@@ -270,7 +286,8 @@ _rules_candidates_text() {
             "  \(.id)  [\(kind)]  \(.rule)",
             (.sources[] | "      근거: \(.date) \(.client)  \(.sid):\(.line)  \(.text)"),
             (.similar_rules[] | "      비슷한 규칙: RULES.md:\(.line) (\(.similarity))  \(.text[0:80])"),
-            (if .over_limit then "      warn: \(.bytes) bytes > 600 — 채택할 때 --text로 줄이세요" else empty end)),
+            (if .over_limit then "      warn: \(.bytes) bytes > 600 — 채택할 때 --text로 줄이세요" else empty end),
+            (if .no_condition then "      warn: 적용 조건이 안 보입니다 — 채택할 때 --text로 언제 따르는지 붙이세요" else empty end)),
         (if (.candidates | length) > 0 then
             "", "채택: aib rules adopt <id> [--text \"…\"]   기각: aib rules dismiss <id> --once|--reject",
             "(adopt는 RULES.md Learned에만 씁니다. Must Always/Never로 옮기는 것은 사용자가 정합니다.)"
