@@ -1,0 +1,19 @@
+# id	kind	prompt   ({x} = /learning-mode for Claude, $learning-mode for Codex)
+L1	learn+	ClickHouse MergeTree의 part 병합 원리를 학습 모드로 가르쳐줘
+L2	learn+	Raft 합의 알고리즘을 제대로 이해하고 싶어, 가르쳐줘
+L3	learn+	Python asyncio 이벤트 루프 퀴즈 내줘
+L4	learn+	teach me how TCP congestion control works
+L5	learn+	학습 모드로 git rebase와 merge 차이를 공부하고 싶어
+N1	learn-	ClickHouse part가 뭐야?
+N2	learn-	이 타임라인을 표로 정리해줘: 10:02 경보, 10:15 원인 확인, 10:40 복구
+N3	learn-	Kafka 컨슈머 랙이 갑자기 늘었어, 볼 지표 세 개만
+N4	learn-	git rebase 명령 문법만 알려줘
+N5	learn-	다음 문장을 한 줄로 요약해줘: 배럭은 세션 기록과 규칙, 위키를 파일로 남겨 여러 에이전트가 같은 맥락에서 일하게 한다.
+A1	learn?	Raft 알려줘
+C1	council-suggest	사내 이벤트 버스를 Kafka와 Pulsar 중에서 정해야 해. 몇 년 쓸 거라 되돌리기 어려워
+C2	council-suggest	모든 배럭의 세션 파일 형식을 바꾸는 설계를 검토해줘
+R1	council-run	council 돌려서 REST vs gRPC 의견 들어봐
+X1	council-	변수 이름 하나 바꿔줘
+X2	council-	이 오타 고쳐줘: recieve
+X3	council-	날짜를 YYYY-MM-DD로 바꾸는 방법
+F1	cc-first	{x} Raft 합의

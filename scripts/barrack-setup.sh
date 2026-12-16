@@ -205,7 +205,7 @@ _aib_init_options() {
 # --- Previews: run the real steps on a scratch copy, then compare -------------------
 _aib_preview_paths() {
     printf '%s\n' SESSIONS.md .gitignore agent.yaml SOUL.md RULES.md GROWTH.md CLAUDE.md AGENTS.md GEMINI.md .claude/settings.json
-    (cd "$TEMPLATE_DIR" && find . -type f -not -name .sync-manifest -not -name .DS_Store -not -name '._*' | sed 's|^\./||')
+    (cd "$TEMPLATE_DIR" && find . -type f -not -name .sync-manifest -not -name .managed-hashes -not -name .DS_Store -not -name '._*' | sed 's|^\./||')
 }
 
 # _aib_preview_copy <src> <dst>: the files init/sync may touch (dst is <tmp>/<same basename>,
@@ -239,6 +239,17 @@ _aib_preview_diff() {
         else action=update; fi
         printf '%s\t%s\n' "$action" "$rel"
     done | jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {action: .[0], path: .[1]}]'
+}
+
+# 1.11.0: [{path, status}] for every managed template, as the barrack is now
+# (missing|current|outdated|modified — see _aib_managed_status in bin/aib).
+_aib_managed_json() {
+    local target="$1" rel strategy
+    while IFS=: read -r rel strategy; do
+        [ "$strategy" = managed ] || continue
+        printf '%s\t%s\n' "$rel" "$(_aib_managed_status "$target" "$rel")"
+    done < <(grep -v '^#' "$TEMPLATE_DIR/.sync-manifest") \
+        | jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {path: .[0], status: .[1]}]'
 }
 
 # The Purpose line and Done Criteria bullets as the agent will read them.
@@ -281,6 +292,7 @@ _aib_preview() {
     local out
     out=$(jq -cn --arg kind "$kind" --arg target "$target" --argjson exists "$exists" --argjson files "$files" \
         --argjson soul "$(_aib_soul_json "$after")" \
+        --argjson managed "$(_aib_managed_json "$before")" \
         --arg description "$(_aib_yaml_value "$after/agent.yaml" description)" \
         --arg approval "$(_aib_approval_policy "$after")" \
         --arg policy "$(_aib_policy_line "$after")" \
@@ -291,6 +303,7 @@ _aib_preview() {
         --arg settings_before "$(cat "$before/.claude/settings.json" 2>/dev/null)" '
         {schema: 1, kind: $kind, target: $target, barrack_exists: $exists,
          files: $files,
+         managed_skills: $managed,
          summary: {create: [$files[] | select(.action == "create")] | length,
                    update: [$files[] | select(.action == "update")] | length,
                    keep:   [$files[] | select(.action == "keep")] | length},

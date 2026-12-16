@@ -8,6 +8,8 @@
 #   sections    = ensure H2 sections from template exist in barrack file
 #   yaml-merge  = add missing top-level YAML keys with default values
 #   system      = always overwrite from template (system-owned docs, no user customization)
+#   managed     = aib default skill: create if missing, replace a version aib shipped
+#                 (hash in .managed-hashes), keep a user-edited copy with a warning
 
 agent.yaml:yaml-merge
 SOUL.md:sections
@@ -22,3 +24,6 @@ SESSIONS.md:runtime
 docs/session-protocol.md:system
 docs/growth-protocol.md:system
 docs/wiki-protocol.md:system
+skills/council/SKILL.md:managed
+skills/learning-mode/SKILL.md:managed
+.managed-hashes:runtime

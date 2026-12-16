@@ -28,7 +28,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 >
 > 🎯 **만든 양이 아니라, 확인한 양이 남아야 한다.**
 
-### 여섯 가지 선행 아이디어 위에 세웠습니다
+### 일곱 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
@@ -38,6 +38,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🧩 HyperHarness** | [Tan et al., 2026](https://arxiv.org/abs/2611.29062) | 기억을 고르고 넘기는 바깥 층이 결과와 토큰을 좌우한다는 관점 — 생성 코드 대신 리뷰 가능한 데이터와 사람의 선택으로 바꿔 적용 ([설계 노트](#설계-노트-hyperharness를-읽고-우리-식으로-바꾼-것)) |
 | **🎯 Validated Production** | [Addy Osmani, 2026](https://x.com/addyosmani/article/2128026328871952420) | 에이전트가 빨라지면 병목은 만들기가 아니라 확인·출시 결정·버리기로 옮겨 간다 — 세션마다 끝의 정의와 확인 결과를 남기고, 규칙에는 상한을 두고 은퇴시킨다 ([설계 노트](#설계-노트-osmani-에세이를-읽고-우리-식으로-바꾼-것)) |
 | **🧭 생각은 넓게, 손은 좁게** | [Karpathy](https://x.com/karpathy/status/2015883857489522876) · [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) | LLM 코딩의 함정을 막는 원칙(가정을 밝히고, 단순하게, 손댈 곳만, 확인할 수 있는 목표로)을 프로젝트 파일 하나가 아니라 배럭에 둔다 — 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽에나 같은 문장으로 가고, 같은 교정이 두 세션에서 오면 규칙 후보가 된다 ([설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)) |
+| **🎓 답 대신 질문** | [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074) · [Jane Street socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) | 배우고 싶을 때만 켜지는 기본 스킬 learning-mode — 정답 대신 질문 하나씩, "그냥 알려줘"로 바로 답, 업무 요청에는 끼어들지 않는다 ([설계 노트](#설계-노트-소크라테스식-튜터를-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -182,8 +183,10 @@ your-barrack/
 │   ├── Aliases.md   ← 동의어 표 (aib handoff·rules check 검색용) [USER-OWNED]
 │   └── topics/      ← 토픽별 상세 지식
 ├── skills/
-│   └── council/
-│       └── SKILL.md ← frontmatter + 본문 — Agent Skills 표준  [AUTO-GROW]
+│   ├── council/
+│   │   └── SKILL.md ← frontmatter + 본문 — Agent Skills 표준  [AUTO-GROW]
+│   └── learning-mode/
+│       └── SKILL.md ← 기본 스킬 (v1.11): 학습 요청 때만 질문으로 가르침
 ├── .claude/skills/  ← W1 심볼릭 링크 (aib sync가 생성)        [SYSTEM, gitignored]
 └── docs/            ← 프로토콜 상세 가이드        [SYSTEM, on-demand 로딩]
 ```
@@ -541,7 +544,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `SOUL.md` | 에이전트 정체성 (전문성, 성격, 가치관), 목적(Purpose)·완료 기준(Done Criteria) (v1.9) | `aib init --purpose … --done …`으로 채우거나 직접 수정 |
 | `agent.yaml` | 배럭 메타데이터 (이름, 설명, 모델), 실행 전 승인 `approval: risky\|all` (v1.9) | description이 Slack 라우팅 정확도 결정 |
 | `GROWTH.md` | 지식 성장 기준 | 기본값 동작, 도메인 특화 시 토픽 예시 추가 |
-| `skills/<slug>/SKILL.md` | 스킬 정의 (frontmatter: name/description/aib_version/upstream) | council seed는 `aib sync`로 자동 배포 (`AUTO-GROW`) |
+| `skills/<slug>/SKILL.md` | 스킬 정의 (frontmatter: name/description/aib_version/upstream) | 기본 스킬(council·learning-mode)은 `aib sync`가 배포·갱신, 직접 고친 사본은 건너뜀 (v1.11) |
 
 ---
 
@@ -598,12 +601,28 @@ aib sync                       # W1+W2 wiring 재생성 (Step 1.5)
 
 `.claude/skills/`는 런타임 산출물이며 기본적으로 gitignore 됩니다 (`templates/.gitignore`).
 
+**기본 스킬 (v1.11)** — 모든 배럭에 두 개가 들어갑니다. 지침의 "새 작업을 받을 때"에 "요청이 Available Skills 표의 설명에 맞으면 그 SKILL.md를 먼저 읽고 따른다" 한 줄이 있어 Claude·Codex 모두 설명문만 보고 고릅니다.
+
+| 스킬 | 언제 | 직접 부르기 |
+|------|------|------------|
+| `learning-mode` | "가르쳐줘", "이해하고 싶어", "퀴즈 내줘", "teach me"처럼 배우겠다고 할 때만. "X가 뭐야?"·조사·작성 요청에는 안 켜짐 | Claude `/learning-mode <주제>`, Codex `$learning-mode <주제>` |
+| `council` | 되돌리기 어려운 설계·기술 선택에서 실행을 **제안**하고, 동의하거나 "council 돌려줘"라고 하면 `aib council` 실행 | Claude `/council <주제>`, Codex `$council <주제>` |
+
+`aib sync`가 기본 스킬을 갱신하는 규칙:
+
+- 없으면 만듭니다. 지웠다가 sync하면 aib 판이 돌아옵니다.
+- aib가 예전에 낸 판 그대로면(`templates/.managed-hashes`의 해시) 새 판으로 바꿉니다.
+- 직접 고쳤거나 링크로 바꾼 사본은 건너뛰고 경고만 냅니다. `aib sync --dry-run --json`의 `managed_skills`에 상태(`missing`·`current`·`outdated`·`modified`)가 나옵니다.
+
 ```bash
 $ aib skills list
-council    aib 1.1   ai-barracks/scripts/council.sh
+SLUG                  DESCRIPTION
+--------------------  -------------------------------
+council               되돌리기 어려운 설계·기술 선택이나 중대한 코드 리뷰처럼, 독립된 LLM(Claude·Codex)의 교차 검토가 도움이 ...
+learning-mode         소크라테스식 학습 모드. 사용자가 학습을 명시적으로 요청할 때만 쓴다 — '가르쳐줘', '이해하고 싶어', '퀴즈 내줘'...
 
 $ aib skills doctor
-✓ All healthy (1 skill, W1+W2 in sync)
+[OK]   All skills look healthy
 ```
 
 ### `--skip-permissions`
@@ -713,6 +732,14 @@ Claude/Gemini/Codex가 **동일한 파일 포맷**(`sessions/{id}.md`, `wiki/`, 
 - 말로 둘 수 없는 것은 강제합니다(1번). `approval: all`이면 Claude는 plan mode로 실제로 멈춥니다.
 - 교정은 한 번으로 규칙이 되지 않습니다. 두 세션에서 같은 취지로 오면 후보가 되고, 사용자가 채택할 때만 RULES.md에 들어갑니다.
 
+### 8. 답 대신 질문은 배우고 싶을 때만
+
+에이전트가 답을 다 내주면 일은 빨라지지만 사람은 배우지 않습니다. 그렇다고 모든 요청에 질문으로 답하면 일이 막힙니다. 그래서 질문으로 가르치는 방식(learning-mode)은 사용자가 배우겠다고 말할 때만 켭니다. 이 생각은 Hacker News의 [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074)와 거기서 언급된 [Jane Street socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor)에서 왔고, 무엇을 가져오고 바꿨는지는 아래 [설계 노트](#설계-노트-소크라테스식-튜터를-읽고-우리-식으로-바꾼-것)에 있습니다.
+
+- 켜는 말은 좁게("가르쳐줘", "퀴즈 내줘", "학습 모드"), 헷갈리면 한 번만 묻습니다. "X가 뭐야?"는 바로 답합니다.
+- "그냥 알려줘" 한마디면 바로 답하고 확인 질문 하나만 남깁니다.
+- 스킬이 실제로 켜지는지는 말로 믿지 않고, 실제 Claude·Codex에 같은 요청을 보내 쟀습니다(`tests/manual/skill_trigger_eval.sh`).
+
 ### 설계 노트: Osmani 에세이를 읽고 우리 식으로 바꾼 것
 
 Addy Osmani의 에세이 ["Your Ambition is your Agent's Bottleneck"](https://x.com/addyosmani/article/2128026328871952420)(2026-12-02, X 아티클)는 에이전트에게 10~100배 큰 일을 맡기면 병목이 만들기에서 **검증·출시 결정·버리기**로 옮겨 간다고 말합니다. 목표는 결과물을 열 배 만드는 것이 아니라 *확인된* 결과물을 열 배 만드는 것이라는 주장입니다. aib가 하는 일 — 에이전트의 작업을 기록하고 점검하는 것 — 과 바로 겹쳐서, 배럭과 CommandCenter의 실제 기록에 비춰 봤습니다.
@@ -734,6 +761,27 @@ Addy Osmani의 에세이 ["Your Ambition is your Agent's Bottleneck"](https://x.
 | `IMPOSSIBLE.md` — 못 한 과제를 새 모델마다 다시 시도 | 한 배럭에서 손으로 시험 중. 재시도 3건 뒤 표준 파일로 넣을지 판정 |
 
 Check 결과는 에이전트의 자기 신고입니다. 틀린 "통과"는 이 검사로 잡히지 않으므로 증거 요지를 함께 적고, 통과만 이어지면 그 자체를 살펴볼 이유로 봅니다. 효과는 에세이의 수치가 아니라 실험 등록부의 판정일에 이 기록들로 따로 확인합니다.
+
+### 설계 노트: 소크라테스식 튜터를 읽고 우리 식으로 바꾼 것
+
+Hacker News의 [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074)는 에이전트에게 맡길수록 자신이 "에이전트의 대리인"이 되어 간다는 주니어 개발자의 고민입니다. 답글의 제안 가운데 하나가 모델에게 답 대신 질문하게 하라는 것이었고, 그 예로 Jane Street가 공개한 [socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) 스킬(MIT)이 언급됐습니다. socratic-tutor는 "teach me / quiz me"처럼 분명한 요청에만 켜지고, 질문을 하나씩 하며, 틀리면 더 좁은 질문으로 되묻고, 두세 번 막힌 뒤에야 설명합니다. 아첨하지 않고, 수준과 기술 지도·복습 일정을 상태 파일로 남깁니다.
+
+배럭에 비춰 보니 그대로는 들어오지 않는 곳이 있었습니다.
+
+- **스킬은 있어도 불리지 않았습니다.** 기존 기본 스킬 council은 설명이 영어 한 덩어리였고, 본문이 PATH에 없는 `council.sh`를 실행하라고 해서 따라 하면 첫 시도에 실패했습니다. 지침에는 언제 스킬을 쓰라는 말이 없었습니다.
+- **두 클라이언트가 같은 파일을 읽어야 했습니다.** Claude는 `.claude/skills`, Codex는 `.agents/skills`에서 같은 SKILL.md를 읽으므로 한쪽 전용 문법을 쓸 수 없습니다.
+- **배럭에는 이미 기록이 있습니다.** 세션 파일과 위키가 있어서 학습자 상태 파일을 따로 두면 기록이 두 곳으로 갈립니다.
+
+| socratic-tutor | aib learning-mode |
+|---|---|
+| "teach me / quiz me"에만, 애매하면 확인 질문 | 같다. 한국어 요청("가르쳐줘", "이해하고 싶어", "퀴즈 내줘")을 설명문에 넣고, "X가 뭐야?"·조사·작성·장애 대응은 바로 답한다고 적었다 |
+| 질문 하나씩, 질문 뒤에 아무것도 붙이지 않음 | 같다 |
+| 오답에는 더 좁은 질문, 2~3번 막히면 설명 | 힌트를 방향 → 볼 문서·코드·명령 → 거의 정답 순으로 좁힌다. 답 대신 원문을 직접 찾게 한다 |
+| 아첨 금지, 엄격한 수준 판정 | 칭찬으로 넘기지 않고, 일부만 맞으면 더 묻는다. 사용자 말로 요약하게 한다 |
+| (없음) | "그냥 알려줘"면 바로 답하고 확인 질문 하나 |
+| 수준·기술 지도·복습 일정을 상태 파일로 | 따로 두지 않는다. 끝낼 때 요약과 약한 부분을 세션 `## Log` 한 줄로 남기고, 다음 학습은 그 기록을 본다 |
+
+말로 둔 스킬이 실제로 켜지는지는 따로 쟀습니다. 켜져야 할 요청 5개, 켜지면 안 되는 요청 5개, council을 제안해야 할 요청과 끼어들면 안 되는 요청을 실제 Claude·Codex에 보냈습니다. 두 클라이언트 모두 학습 요청 5/5에서 켜지고 일반 요청 5개에서는 한 번도 켜지지 않았으며, "council 돌려줘"는 고친 스킬에서만 실행됐습니다. 자세한 숫자는 [docs/rfcs/v1.11-default-skills.md](docs/rfcs/v1.11-default-skills.md) §6.2에 있습니다. 함께 council 스킬도 `aib council`을 부르도록 고치고, 지침에 "요청이 스킬 설명에 맞으면 그 SKILL.md를 먼저 읽는다"는 한 줄을 넣었습니다.
 
 ---
 

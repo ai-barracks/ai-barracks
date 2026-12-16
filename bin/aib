@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.10.0"
+AIB_VERSION="1.11.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1316,7 +1316,7 @@ render_skills_block() {
     if [ "$count" -eq 0 ]; then
         echo "_No skills registered yet._ Run \`aib skills list\` to verify."
     else
-        echo "Registered skills: ${count}. Read the file path's SKILL.md body before invoking."
+        echo "Registered skills: ${count}. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다."
         echo ""
         echo "| Name | Description | Source |"
         echo "|------|-------------|--------|"
@@ -2647,6 +2647,41 @@ route_to_barrack() {
 # aib sync [--dry-run] [path]
 # ============================================================
 
+# 1.11.0 managed default skills: aib replaces a copy only when it is a version aib
+# shipped (templates/.managed-hashes); a copy the user edited is kept with a warning.
+_aib_managed_known() {  # <rel> <sha256>
+    grep -qxF "$1 $2" "$TEMPLATE_DIR/.managed-hashes" 2>/dev/null
+}
+
+_aib_managed_status() {  # <target> <rel> → missing|current|outdated|modified
+    local dest="$1/$2" h
+    if [ -L "$dest" ] || [ -L "$(dirname "$dest")" ]; then echo modified; return 0; fi
+    if [ ! -e "$dest" ]; then echo missing; return 0; fi
+    if cmp -s "$dest" "$TEMPLATE_DIR/$2"; then echo current; return 0; fi
+    h="$(_aib_sha256 "$dest" 2>/dev/null | cut -d' ' -f1)"
+    if [ -n "$h" ] && _aib_managed_known "$2" "$h"; then echo outdated; else echo modified; fi
+}
+
+_aib_sync_managed() {  # <target> <rel> <dry_run>
+    local target="$1" rel="$2" dry_run="$3" status verb=Created
+    status="$(_aib_managed_status "$target" "$rel")"
+    case "$status" in
+        current) return 0 ;;
+        modified)
+            log_warn "사용자가 고친 기본 스킬 — 건너뜀: $rel (aib 판으로 되돌리려면 파일을 지우고 aib sync)"
+            return 0 ;;
+        outdated) verb=Updated ;;
+    esac
+    if $dry_run; then
+        if [ "$status" = outdated ]; then log_info "[dry-run] Would update: $rel (aib default skill)"
+        else log_info "[dry-run] Would create: $rel (aib default skill)"; fi
+        return 0
+    fi
+    mkdir -p "$(dirname "$target/$rel")"
+    cp "$TEMPLATE_DIR/$rel" "$target/$rel"
+    log_ok "$verb: $rel (aib default skill)"
+}
+
 # Sync: create missing scaffold files from templates
 sync_new_files() {
     local target="$1" dry_run="$2"
@@ -2674,6 +2709,11 @@ sync_new_files() {
                     "$TEMPLATE_DIR/$file" > "$dest"
                 log_ok "Synced: $file (system)"
             fi
+            continue
+        fi
+
+        if [ "$strategy" = "managed" ]; then
+            _aib_sync_managed "$target" "$file" "$dry_run"
             continue
         fi
 

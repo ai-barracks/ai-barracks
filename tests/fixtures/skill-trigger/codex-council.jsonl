@@ -1,0 +1,3 @@
+{"type":"item.completed","item":{"id":"item_2","type":"command_execution","command":"/bin/zsh -lc \"aib council -o sessions/x.council.md 'REST vs gRPC'\"","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_3","type":"agent_message","text":"완료했습니다."}}
+{"type":"turn.completed"}
