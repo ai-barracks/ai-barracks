@@ -190,4 +190,20 @@ FIXTURES+=("$B10")
 }
 pass "Test 10: init + sync converges in one pass"
 
+# --- Test 11: learning-mode is a default skill (1.11.0) ---
+B11=$(mktemp -d)
+FIXTURES+=("$B11")
+"$AIB_BIN" init "$B11/fresh" >/dev/null 2>&1 || fail "aib init failed"
+L="$B11/fresh"
+[ -f "$L/skills/learning-mode/SKILL.md" ] || fail "init did not create skills/learning-mode/SKILL.md"
+cmp -s "$L/skills/learning-mode/SKILL.md" "$(cd "$(dirname "$0")/.." && pwd)/templates/skills/learning-mode/SKILL.md" || fail "learning-mode differs from the template"
+for client_dir in .claude .agents; do
+    [ "$(readlink "$L/$client_dir/skills/learning-mode")" = "../../skills/learning-mode" ] || fail "$client_dir/skills/learning-mode link missing"
+done
+for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
+    grep -q '^| `learning-mode` |' "$L/$cfg" || fail "$cfg skills table has no learning-mode row"
+done
+"$AIB_BIN" skills doctor "$L" >/dev/null 2>&1 || fail "skills doctor: $("$AIB_BIN" skills doctor "$L" 2>&1 | tail -3)"
+pass "Test 11: learning-mode default skill, links, table row, doctor"
+
 echo "All skills wiring tests passed."

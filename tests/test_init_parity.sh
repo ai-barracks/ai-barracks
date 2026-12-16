@@ -18,7 +18,7 @@ VERSION=$(sed -n 's/^AIB_VERSION="\(.*\)"/\1/p' "$AIB")
 "$AIB" init "$TMP/cc/same" </dev/null >/dev/null 2>&1 && "$AIB" sync "$TMP/cc/same" </dev/null >/dev/null 2>&1 || fail "init + sync failed"
 
 B="$TMP/cli/same"
-for f in GROWTH.md docs/session-protocol.md docs/growth-protocol.md docs/wiki-protocol.md skills/council/SKILL.md wiki/Aliases.md; do
+for f in GROWTH.md docs/session-protocol.md docs/growth-protocol.md docs/wiki-protocol.md skills/council/SKILL.md skills/learning-mode/SKILL.md wiki/Aliases.md; do
     [ -f "$B/$f" ] || fail "init did not create $f"
 done
 grep -q '{{' "$B/agent.yaml" && fail "agent.yaml keeps a placeholder: $(grep '{{' "$B/agent.yaml")"

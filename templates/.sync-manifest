@@ -25,4 +25,5 @@ docs/session-protocol.md:system
 docs/growth-protocol.md:system
 docs/wiki-protocol.md:system
 skills/council/SKILL.md:managed
+skills/learning-mode/SKILL.md:managed
 .managed-hashes:runtime
