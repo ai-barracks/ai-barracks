@@ -1,5 +1,39 @@
 # Changelog
 
+## [1.11.0] - 2026-12-16
+
+Default skills that are actually used: a new **learning-mode** skill, a **council** skill that runs what exists, one protocol line that tells both clients to read a matching skill first, and `aib sync` that keeps aib's own skill copies current without touching ones you edited. Design: [docs/rfcs/v1.11-default-skills.md](docs/rfcs/v1.11-default-skills.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync --dry-run                         # per barrack: see what changes
+aib sync
+```
+
+- `aib sync` adds `skills/learning-mode/`, links it for Claude (`.claude/skills`) and Codex (`.agents/skills`), puts it in the Available Skills table, and adds the skill line to "새 작업을 받을 때" in CLAUDE.md / AGENTS.md / GEMINI.md.
+- `skills/council/SKILL.md` is replaced only if it is a version aib shipped (all three past versions are known). If you edited it, sync keeps yours and prints `사용자가 고친 기본 스킬 — 건너뜀: skills/council/SKILL.md`; delete it and sync again to take aib's version.
+- Codex: hooks are unchanged, nothing needs trusting again.
+
+### Added
+- **`learning-mode` default skill** (Socratic tutoring). On only when the user asks to learn — "가르쳐줘", "이해하고 싶어", "퀴즈 내줘", "학습 모드", "teach me", "quiz me"; "X가 뭐야?", research, writing and incident work get a direct answer; when unclear it asks once. One question at a time with nothing after it, narrower questions after a wrong answer, hints that narrow from direction to the doc or command to look at, "그냥 알려줘" for the answer plus one check question, the user's own summary before moving on, and one Log line with the topic and weak spots at the end. Call it directly with `/learning-mode <topic>` (Claude) or `$learning-mode <topic>` (Codex). Ideas from [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074) and Jane Street's [socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) (MIT); what we took and changed is in the README design note.
+- **Managed default skills**: manifest strategy `managed` with `templates/.managed-hashes` (every past version's hash). Sync creates a missing default skill, replaces a copy that matches a version aib shipped, and keeps (with a warning) a copy that was edited, has a different trailing newline, or is a symlink. `aib sync --dry-run` prints `Would update: … (aib default skill)` and writes nothing; `--dry-run --json` has `managed_skills: [{path, status}]` (`missing|current|outdated|modified`). A test fails if a managed template changes without its old hash.
+- **`tests/manual/skill_trigger_eval.sh`** (manual, calls real models): 18 requests in a fresh barrack, one headless call each in Claude (`claude -p`) and Codex (`codex exec`), `aib council` replaced by a stub; judges from the clients' own records (Claude Skill call or the expanded skill in the session transcript, Codex reading `learning-mode/SKILL.md`) and stops if a global config file changes. `--baseline` measures the skill without the protocol line. Parsers are tested on fixed records in the normal suite.
+
+### Fixed
+- **council skill**: it told agents to run `council.sh`, which is not on PATH, so following it failed on the first try (command not found). It now runs `aib council -o sessions/<id>.council-<topic>.md "<topic>"`, with `allowed-tools: Bash(aib council *)`. Claude Code runs it in the background (a council takes minutes, longer than the 2-minute command limit). Codex's default `workspace-write` sandbox stops the Claude participant at `Not logged in`, so the skill asks for approval to run outside the sandbox, or tells the user to run it in a terminal when it cannot ask. Exit 2 or 3 (fewer than 2 valid answers) is reported as no consensus, with who was missing and why. No model names in the skill.
+
+### Changed
+- council's description is now Korean and says when to **suggest** it (hard-to-reverse design or technology choices, critical reviews) and when to run it (the user agrees, or says "council 돌려줘").
+- Protocol "새 작업을 받을 때" step 1 gains: "요청이 Available Skills 표의 설명에 맞으면 그 SKILL.md를 먼저 읽고 따른다. 표에 있으면, 학습을 명시적으로 요청할 때 learning-mode를 쓰고, 되돌리기 어려운 설계·기술 선택에서는 council 실행을 제안한다."
+- Skills table header: "요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다." (was English).
+
+### Measured
+`tests/manual/skill_trigger_eval.sh` with Claude Code (`claude -p`) and Codex (`codex exec`), 1.11 against a 1.10 barrack with learning-mode copied in (RFC §6.2):
+- learning-mode: 5/5 learning requests started it and 0/5 ordinary requests did, in both clients and both versions. The description alone decides it.
+- council: "council 돌려줘" ran `aib council` in both clients on 1.11; on 1.10 Claude stopped at the missing `council.sh`. On 1.11 both clients suggested council for 2/2 hard-to-reverse choices without running it, and left it out of 3/3 small requests. On 1.10 Codex ran a council without asking.
+
 ## [1.10.0] - 2026-12-15
 
 One release for everything since 1.8.0: this section, **1.9.0** and **1.8.1** below (they have no tags of their own). Design: [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md).
