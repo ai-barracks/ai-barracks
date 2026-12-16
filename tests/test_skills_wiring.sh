@@ -204,6 +204,8 @@ for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
     grep -q '^| `learning-mode` |' "$L/$cfg" || fail "$cfg skills table has no learning-mode row"
 done
 "$AIB_BIN" skills doctor "$L" >/dev/null 2>&1 || fail "skills doctor: $("$AIB_BIN" skills doctor "$L" 2>&1 | tail -3)"
+grep -qF 'Registered skills: 2. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다.' "$L/CLAUDE.md" || fail "skills table header is not the 1.11 line: $(grep 'Registered skills' "$L/CLAUDE.md")"
+grep -q "Read the file path's SKILL.md body before invoking." "$L/AGENTS.md" && fail "old English header still in AGENTS.md"
 pass "Test 11: learning-mode default skill, links, table row, doctor"
 
 echo "All skills wiring tests passed."

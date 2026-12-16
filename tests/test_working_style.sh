@@ -31,6 +31,8 @@ grep -q '^approval: risky' "$B/agent.yaml" || fail "agent.yaml has no approval: 
 for f in CLAUDE.md AGENTS.md GEMINI.md; do
     grep -qx '## 새 작업을 받을 때' "$B/$f" || fail "$f has no '새 작업을 받을 때' block"
     grep -q '`SOUL.md` 읽기' "$B/$f" || fail "$f does not have the agent read SOUL.md at start"
+    grep -q '그 SKILL.md를 먼저 읽고 따른다' "$B/$f" && grep -q 'learning-mode를 쓰고' "$B/$f" \
+        || fail "$f has no skill line in '새 작업을 받을 때' (1.11)"
 done
 grep -q 'Make it yours' "$TMP/init.err" && grep -q 'SOUL.md' "$TMP/init.err" || fail "init does not tell the person what to customize"
 pass "new barrack: protocol block, SOUL Purpose/Done Criteria, approval: risky, init guidance"
@@ -124,6 +126,7 @@ grep -qx '## Purpose' "$O/SOUL.md" && grep -qx '## Done Criteria' "$O/SOUL.md" |
 grep -q '^approval: risky' "$O/agent.yaml" || fail "sync did not add approval: risky"
 cmp -s "$O/GROWTH.md" "$TMP/growth.before" || fail "sync changed the user's GROWTH.md"
 grep -qx '## 새 작업을 받을 때' "$O/CLAUDE.md" || fail "sync did not update the protocol block"
+grep -q 'council 실행을 제안한다' "$O/CLAUDE.md" && grep -q 'council 실행을 제안한다' "$O/AGENTS.md" || fail "sync did not bring the 1.11 skill line"
 cd "$O" || fail cd
 "$AIB" hook start claude > "$TMP/start3.out" 2>/dev/null || fail "hook start (old)"
 grep -q 'User correction or repeated instruction → RULES.md' "$TMP/start3.out" || fail "a barrack that kept the old GROWTH rows must keep the old wording"

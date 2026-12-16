@@ -1316,7 +1316,7 @@ render_skills_block() {
     if [ "$count" -eq 0 ]; then
         echo "_No skills registered yet._ Run \`aib skills list\` to verify."
     else
-        echo "Registered skills: ${count}. Read the file path's SKILL.md body before invoking."
+        echo "Registered skills: ${count}. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다."
         echo ""
         echo "| Name | Description | Source |"
         echo "|------|-------------|--------|"
