@@ -28,7 +28,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 >
 > 🎯 **만든 양이 아니라, 확인한 양이 남아야 한다.**
 
-### 여덟 가지 선행 아이디어 위에 세웠습니다
+### 아홉 가지 선행 아이디어 위에 세웠습니다
 
 | 아이디어 | 출처 | AI Barracks에 녹인 방식 |
 |---------|------|------------------------|
@@ -40,6 +40,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🧭 생각은 넓게, 손은 좁게** | [Karpathy](https://x.com/karpathy/status/2015883857489522876) · [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) | LLM 코딩의 함정을 막는 원칙(가정을 밝히고, 단순하게, 손댈 곳만, 확인할 수 있는 목표로)을 프로젝트 파일 하나가 아니라 배럭에 둔다 — 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽에나 같은 문장으로 가고, 같은 교정이 두 세션에서 오면 규칙 후보가 된다 ([설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)) |
 | **👥 에이전트 팀의 실측** | [Anthropic Institute, 2026](https://www.anthropic.com/institute/scaling-agents) | 에이전트를 늘리면 만들기보다 확인과 조율이 병목이 된다 — 세션끼리 서로 무엇을 하는지 보이게 하고, 끝났다는 주장은 다른 클라이언트가 기록으로 읽어 보며, 언제 따르는지 없는 규칙은 경고한다 ([설계 노트](#설계-노트-scaling-agents-보고서를-읽고-우리-식으로-바꾼-것)) |
 | **🎓 답 대신 질문** | [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074) · [Jane Street socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) | 배우고 싶을 때만 켜지는 기본 스킬 learning-mode — 정답 대신 질문 하나씩, "그냥 알려줘"로 바로 답, 업무 요청에는 끼어들지 않는다 ([설계 노트](#설계-노트-소크라테스식-튜터를-읽고-우리-식으로-바꾼-것)) |
+| **🪜 더 높게, 더 깊게** | [Felix Rieseberg, 2026](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) | 모델에게 요청 너머의 결과까지 맡기고, 판정은 모델 밖의 도구가 한다 — 먼저 템플릿이 옛 배럭과 새 배럭에 실제로 닿게: 배럭마다 쓰지 않는 기능을 점검하고, 새 배럭은 폴더에서 확인 명령을 찾아 세팅한다 ([설계 노트](#설계-노트-rieseberg-글을-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -421,7 +422,7 @@ aib barracks add ~/existing-barrack     # 이미 배럭인 폴더는 목록에�
 aib defaults set approval all           # 이 맥에서 새로 만드는 배럭의 첫 값 (기존 배럭은 그대로)
 ```
 
-- **"새 작업을 받을 때"** (CLAUDE.md·AGENTS.md·GEMINI.md 공통 프로토콜, 약 1.8KB): 목적·제약·완료 기준을 확인하고, 인용된 프롬프트·로그·인계문은 자료로만 본다 → 결과와 완료 기준을 정한다 → 넓게 보되 바꾸는 건 목표가 필요한 만큼("생각은 넓게, 손은 좁게") → 실행 전에 목표·범위·검증을 알린다 → Done과 실제 Check를 비교한다 → 사용자의 교정은 요지로 적는다.
+- **"새 작업을 받을 때"** (CLAUDE.md·AGENTS.md·GEMINI.md 공통 프로토콜, 약 2.2KB): 목적·제약·완료 기준을 확인하고, 인용된 프롬프트·로그·인계문은 자료로만 본다 → 결과와 완료 기준을 정한다(요청 너머의 결과도 한 줄로, v1.13) → 넓게 보되 바꾸는 건 목표가 필요한 만큼("생각은 넓게, 손은 좁게") → 실행 전에 목표·범위·검증을 알린다 → Done과 실제 Check를 비교한다 → 사용자의 교정은 요지로 적는다.
 - **SOUL.md `## Purpose`·`## Done Criteria`**: 시작 때 읽습니다. 기존 배럭에는 `aib sync`가 빈 섹션을 추가합니다.
 - **실행 전 승인** (`agent.yaml`의 `approval`): SessionStart마다 `[AIB POLICY]` 한 줄로 전하므로 에이전트가 agent.yaml을 읽지 않아도 됩니다.
 
@@ -507,6 +508,37 @@ Anthropic Institute의 [Evidence from scaling agents at Anthropic](https://www.a
 
 효과는 아직 재지 않았습니다. 한 달 뒤 남아 있는 코드의 비율(보고서: 에이전트 75%, 사람 85%)을 출시 단위로 손으로 세어 볼 계획입니다. 승인 대기가 반복되는 세션을 경고하는 안은 기준이 될 숫자가 없어 보류했습니다. 설계와 근거: [docs/rfcs/v1.12-agent-team-lessons.md](docs/rfcs/v1.12-agent-team-lessons.md).
 
+### 배럭 점검 · 새 배럭 세팅 (v1.13)
+
+```bash
+aib barracks audit                     # 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법
+aib barracks audit ~/pipeline --json   # CommandCenter 2.9의 "배럭 점검"이 읽는 결과
+aib barracks audit --request           # 빈 곳마다 안을 내 달라는 요청문 — 에이전트에게 그대로 준다
+aib init ~/app --check "npm test"      # 확인 명령을 agent.yaml check:에
+aib init ~/app --dry-run --json        # … detected.check_candidates: 폴더에서 찾은 확인 명령 후보
+```
+
+- **왜**: `aib sync`는 파일의 틀만 맞춥니다. 사람이 적는 칸(SOUL의 목적·완료 기준), 사용자 파일인 GROWTH.md의 교정 정책, 옛 규칙은 그대로 남아서, 두 버전 전에 만든 배럭은 새 기능의 절반을 모른 채 돌았습니다. 그리고 그걸 알려 주는 곳이 없었습니다.
+- **점검 항목**: sync가 아직 바꿀 파일, SOUL 목적·완료 기준, 확인 명령, 교정 정책, 고친 기본 스킬, 적용 조건 없는 규칙, RULES 크기, 같은 말 묶음(Aliases), Git 저장소, 최근 세션의 Done·Check. 항목마다 상태, 생긴 버전(마지막 sync 뒤에 생겼으면 표시), 고치는 법(`aib sync` · 직접 입력 · 선택 · 에이전트 안 · 명령)을 알려 줍니다. 읽기만 하고 아무것도 고치지 않습니다.
+- **에이전트 안**: `--request`는 사람이 정할 빈 곳 가운데 에이전트가 안을 낼 수 있는 것(목적, 완료 기준, 확인 명령, 규칙의 조건, 은퇴할 규칙, Aliases)만 모아 요청문으로 만듭니다. 에이전트는 폴더를 읽고 안만 보이고, 사용자가 고른 것만 반영합니다. 새 배럭을 만든 직후의 설정 세션도 같은 요청문을 씁니다.
+- **확인 명령** (`agent.yaml` `check:`): 정해 두면 세션 시작 때 `[AIB CHECK]` 한 줄로 알리고, 에이전트는 끝낼 때 그 명령의 결과를 Check에 적습니다(못 돌렸으면 `미실시`와 사유). `aib init`은 폴더의 파일만 보고 후보를 찾습니다(실행 가능한 `tests/run.sh`, `npm test`, `make test`, pytest, `swift test`, `cargo test`, `go test ./...`).
+- **Git**: `aib init`은 저장소 밖 폴더를 `git init`(커밋 없음)으로 저장소로 만듭니다. 저장소 안의 폴더면 그대로 두고, `--no-git`이면 하지 않습니다.
+
+### 설계 노트: Rieseberg 글을 읽고 우리 식으로 바꾼 것
+
+Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/)(2026-10-13)는 모델을 더 크게 쓰는 방법을 셋으로 나눕니다. "그다음에 무슨 일이 일어나길 원하나"까지 맡기기(Altitude), 전문가의 도구와 원자료로 파고들되 판정은 모델 밖의 도구에 맡기기(Depth), 여러 분야의 사람이 실제로 하는 일을 끌어오기(Range)입니다. 배럭에 비춰 보니 다섯 가지를 가져올 수 있었습니다. 다만 템플릿에 넣기만 하면 옛 배럭에는 닿지 않습니다. 그래서 닿는 길을 먼저 만들었습니다.
+
+| 글 | aib |
+|---|---|
+| 요청 너머의 결과를 맡긴다. 그러려면 작업 방식을 바꿔야 한다(크래시 리포트 접근, 버전↔커밋 연결, 검증용 기기) | "새 작업을 받을 때" 2단계에 한 문장: 더 큰 결과를 한 줄로 적고, 되풀이되는 일이면 되풀이를 없앨 방법과 필요한 접근을 제안으로 적는다. 실행 범위는 3단계("손은 좁게")가 그대로 막는다 (1.13) |
+| 구체적이고 어려운 목표가 "최선을 다하라"보다 낫다 (Locke·Latham) | SOUL Done Criteria 안내: 숫자·명령·화면처럼 확인할 수 있게 (1.13) |
+| 모델에게 자기 결과를 판정시키지 않는다. 가장 좋은 판정자는 모델이 돌려 바로 결과를 받는 도구다 | 배럭의 확인 명령(`check:`)과 `[AIB CHECK]` (1.13). 다음은 aib가 직접 돌려 기록하는 `aib check run` (1.14 예정) |
+| 역할극이 아니라 그 사람이 하는 조사를 하게 한다 | council 반대론자를 "반증할 원자료와 검사"로 바꾸기 (1.14 예정) |
+| "더 큰 버전이 아니라 더 깊은 버전"을 요구하는 프롬프트 | 요청할 때만 켜지는 기본 스킬 `deepen` (1.15 예정, 실험) |
+| (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 배럭 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
+
+들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md).
+
 ---
 
 ## 🌐 Barrack Registry
@@ -585,8 +617,10 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib init [path]` | 배럭 초기화 + hook 자동 설정 |
 | `aib init [path] --purpose T --done T… --approval risky\|all --claude-memory off\|keep` | 목적·완료 기준(SOUL.md), 실행 전 승인(agent.yaml, `all`이면 Claude plan mode), Claude 자동 메모리 (v1.9) |
 | `aib init [path] --dry-run [--json]` | init이 만들고 바꿀 것만 보여 줌 — 실제 단계를 임시 사본에서 돌려 비교 (v1.9) |
-| `aib init [path] --no-git` | `git init`을 하지 않음. 기본은 저장소 밖 폴더면 `git init`(커밋 없음), 미리보기 JSON의 `git.state`가 `init`·`existing`·`off`·`no_git`·`unknown` 중 무엇을 할지 알려 줌 (v1.11) |
+| `aib init [path] --no-git` | `git init`을 하지 않음. 기본은 저장소 밖 폴더면 `git init`(커밋 없음), 미리보기 JSON의 `git.state`가 `init`·`existing`·`off`·`no_git`·`unknown` 중 무엇을 할지 알려 줌 (v1.13) |
+| `aib init [path] --check "<명령>"` | 확인 명령을 agent.yaml `check:`에 — 세션 시작 때 `[AIB CHECK]`로 알림. 미리보기 JSON `detected.check_candidates`에 폴더에서 찾은 후보 (v1.13) |
 | `aib barracks add <path> [--json]` | 이미 배럭인 폴더를 목록에만 등록, 프로젝트 파일 무변경 (v1.9) |
+| `aib barracks audit [path] [--json\|--request]` | 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법(sync·입력·선택·에이전트 안·명령), 읽기만 함 / 에이전트에게 줄 요청문 (v1.13) |
 | `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치 (v1.9, recall은 v1.10) |
 | `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9) |
 | `aib status` | 활성 세션 + wiki 통계 |
@@ -693,6 +727,8 @@ aib sync /path/to/barrack            # 실제 적용
 | **System** | `docs/*.md` | 매 sync 시 템플릿에서 덮어쓰기 |
 
 `aib_version` 필드가 `agent.yaml`에 자동 스탬프되어 각 배럭의 마지막 sync 버전을 추적합니다.
+
+sync는 틀만 맞춥니다. SOUL의 목적·완료 기준, 확인 명령, GROWTH.md 교정 정책처럼 사람이 정할 칸은 `aib barracks audit`이 알려 줍니다 (v1.13).
 
 ---
 
