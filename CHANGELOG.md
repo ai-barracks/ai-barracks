@@ -24,11 +24,13 @@ aib sync                                   # adds check: "" to agent.yaml and th
 
 ### Fixed
 - **A placeholder SOUL Purpose read as written** (since 1.9.0): the "(미정 …" check in the Purpose reader compared characters with bytes, so `aib init --dry-run --json`, `aib barracks add` and CommandCenter showed the template's placeholder as the barrack's purpose. It reads as none now.
+- **`aib recall --deadline` could answer after its deadline** (seen once in macOS CI): the deadline was an alarm only, and macOS may deliver a very short timer after the work is done. An answer finished past the deadline is now "timeout" too, as the hook expects.
 
 ### Tests
 - `tests/test_barrack_audit.sh` (fails on 1.12.1 at "init full": no `--check`, no `barracks audit`): a barrack made with every option is all ok and the audit changes no file; a plain one has Purpose, Done Criteria and check empty with candidates, and a request with only the agent's items; a 1.8 barrack (no check or approval key, old GROWTH rows, an old protocol block, rules with no condition, topics without aliases); a stamp-only difference; RULES over the ceiling; Done·Check counts; errors.
 - `tests/test_init_check.sh` (fails on 1.12.1 at "candidates for none"): detection from files, `--check` quoting, sync adding the key, `[AIB CHECK]` in Claude, Codex and the preview.
 - `tests/test_init_git.sh` (fails on 1.12.1 at "preview git: null"): a new repository with no commit, a sub-folder of a repository, `--no-git`, `GIT_DIR` in the environment, and a git that cannot tell or answers in Korean. `tests/test_barrack_setup.sh` leaves `.git/` out of its comparison of the preview with what init made.
+- `tests/test_recall.sh`: the deadline with the alarm held back (SIGALRM blocked by the parent) still answers "timeout" (fails on 1.12.1).
 
 ## [1.12.1] - 2026-12-16
 

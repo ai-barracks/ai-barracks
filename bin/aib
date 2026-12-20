@@ -2765,7 +2765,7 @@ cmd_barracks() {
             fi
             ;;
         *)
-            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]>"
+            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]|audit [path] [--json|--request]>"
             exit 1
             ;;
     esac

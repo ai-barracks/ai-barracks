@@ -89,6 +89,11 @@ out=$("$AIB" recall "Spark job이 메모리 부족으로 죽어" --limit 1 --jso
 echo "$out" | jq -e '(.items | length) == 1' >/dev/null || fail "--limit: $out"
 out=$(perl "$ROOT/scripts/recall.pl" --query "Spark job이 메모리 부족으로 죽어" --deadline 0.000001 -- wiki/topics/data.md)
 echo "$out" | jq -e '.skipped == "timeout" and .text == ""' >/dev/null || fail "deadline: $out"
+# The alarm can come late (macOS coalesces timers): an answer finished past the deadline is
+# still "timeout". SIGALRM blocked from the parent stands in for an alarm that never came.
+out=$(perl -MPOSIX -e 'sigprocmask(SIG_BLOCK, POSIX::SigSet->new(SIGALRM)); exec @ARGV' -- \
+    perl "$ROOT/scripts/recall.pl" --query "Spark job이 메모리 부족으로 죽어" --deadline 0.000001 -- wiki/topics/data.md)
+echo "$out" | jq -e '.skipped == "timeout" and .text == ""' >/dev/null || fail "deadline, late alarm: $out"
 "$AIB" recall "Spark job이 메모리 부족으로 죽어" | head -1 | grep -q '^\[AIB RECALL\]' || fail "text output"
 "$AIB" recall "회의록 요약해줘" | grep -q '관련 기록 없음' || fail "text output when nothing"
 pass "limits: characters, count, deadline; text output"
