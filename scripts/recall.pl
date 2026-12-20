@@ -103,7 +103,9 @@ sub recall_main {
     my $J = JSON::PP->new->utf8->canonical(1);
     my %out = (schema => 1, skipped => undef, chunks => 0, items => [], text => '');
     if (my $why = skip_reason($R{query})) { $out{skipped} = $why; print $J->encode(\%out), "\n"; return 0 }
-    # A hook must not hold up the prompt: past the deadline, answer "timeout".
+    # A hook must not hold up the prompt: past the deadline, answer "timeout". The alarm can
+    # come late (macOS coalesces timers), so an answer finished past the deadline says so too.
+    my $t0 = Time::HiRes::time();
     local $SIG{ALRM} = sub { print $J->encode({ %out, skipped => 'timeout' }), "\n"; exit 0 };
     Time::HiRes::alarm($R{deadline}) if $R{deadline} > 0;
 
@@ -159,6 +161,10 @@ sub recall_main {
     if (!@picked) { $out{skipped} = 'low'; print $J->encode(\%out), "\n"; return 0 }
     $out{items} = [ map { { %{ main::item_json($_) }, words => $_->{words} + 0, coverage => $_->{cover} + 0 } } @picked ];
     $out{text} = $text;
+    Time::HiRes::alarm(0);
+    if ($R{deadline} > 0 && Time::HiRes::time() - $t0 >= $R{deadline}) {
+        %out = (%out, skipped => 'timeout', items => [], text => '');
+    }
     print $J->encode(\%out), "\n";
     return 0;
 }

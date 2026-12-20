@@ -3,12 +3,13 @@
 # Usage: aib <command> [args]
 #
 # Commands:
-#   init [path]                              Initialize barrack + configure hooks
+#   init [path]                              Initialize barrack + configure hooks (+ git init; init --help)
 #   start <client> [task] [--skip-permissions]  Start LLM session with tracking
 #   hook start <client>                      (Internal) Called by CLI SessionStart hooks
 #   hook end <client>                        (Internal) Called by CLI SessionEnd hooks
 #   hook continue <session_id>               Continue a session from another CLI
 #   barracks [list|remove|route|refresh]     Manage registered barracks
+#   barracks audit [path] [--json|--request]  What the templates offer that this barrack does not use (1.13)
 #   status                                   Show active sessions and wiki stats
 #   sync [--dry-run] [path]                  Sync templates + protocol to barrack
 #   council [-r N] [-m MODE] [--gemini] "topic"  Run multi-LLM debate council
@@ -16,7 +17,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.12.1"
+AIB_VERSION="1.13.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,6 +109,13 @@ if [ -f "$_AIB_SETUP_SH" ]; then
 else
     cmd_defaults() { echo "aib defaults unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)" >&2; return 1; }
     cmd_barracks_add() { cmd_defaults; }
+fi
+# Barrack audit (aib 1.13): uses the setup and context-diet helpers above.
+_AIB_AUDIT_SH="$(dirname "$TEMPLATE_DIR")/scripts/barrack-audit.sh"
+if [ -f "$_AIB_AUDIT_SH" ] && [ -f "$_AIB_SETUP_SH" ] && [ -f "$_AIB_DIET_SH" ]; then
+    source "$_AIB_AUDIT_SH"
+else
+    cmd_barracks_audit() { echo "aib barracks audit unavailable: ${_AIB_AUDIT_SH}, ${_AIB_SETUP_SH} or ${_AIB_DIET_SH} missing (reinstall aib)" >&2; return 1; }
 fi
 _AIB_HANDOFF_SH="$(dirname "$TEMPLATE_DIR")/scripts/handoff.sh"
 if [ -f "$_AIB_HANDOFF_SH" ]; then
@@ -1060,13 +1068,62 @@ Usage: aib init [path] [options]
   --done "<criterion>"       SOUL.md Done Criteria (repeat for more bullets)
   --approval risky|all       실행 전 승인 (agent.yaml approval; all: Claude starts in plan mode)
   --claude-memory off|keep   off: .claude/settings.json autoMemoryEnabled false
+  --check "<command>"        agent.yaml check: the command that shows the work is right
+                             (e.g. tests/run.sh); `--dry-run --json` lists candidates
+                             found in the folder (detected.check_candidates)
+  --no-git                   do not run `git init` (by default init makes the folder a git
+                             repository when it is not inside one; no commit is made)
   --dry-run [--json]         show what init would create or change; writes nothing
 A new barrack takes approval and claude-memory from `aib defaults` when not given.
 USAGE
 }
 
+# _aib_git_plan <target> <on|off>: what `aib init` does about git, as "<state>\t<detail>":
+#   init      the folder is in no repository: init runs `git init` (no commit)
+#   existing  <toplevel>: already in a repository (the barrack may be a sub-folder of it)
+#   off       --no-git
+#   no_git    git is not installed
+#   unknown   <message>: git could not tell (dubious ownership, no work tree…); left as it is
+# A target that does not exist yet is judged by its nearest existing parent. Variables
+# that point git elsewhere are dropped and the message is read in English (LC_ALL=C).
+_aib_git_plan() {
+    local target="$1" mode="$2" dir out
+    if [ "$mode" = off ]; then printf 'off\t\n'; return 0; fi
+    if ! command -v git >/dev/null 2>&1; then printf 'no_git\t\n'; return 0; fi
+    dir="$target"
+    while [ ! -d "$dir" ]; do dir="$(dirname "$dir")"; done
+    if out="$(unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+              LC_ALL=C git -C "$dir" rev-parse --show-toplevel 2>&1)"; then
+        printf 'existing\t%s\n' "$out"
+    elif [[ "$out" == *"not a git repository"* ]]; then
+        printf 'init\t\n'
+    else
+        printf 'unknown\t%s\n' "$(printf '%s\n' "$out" | head -1)"
+    fi
+}
+
+# _aib_init_git <target (exists, absolute)> <on|off>: issue ai-barracks-cc#1.
+_aib_init_git() {
+    local target="$1" plan state detail
+    plan="$(_aib_git_plan "$target" "$2")"
+    state="${plan%%$'\t'*}"; detail="${plan#*$'\t'}"
+    case "$state" in
+        init)
+            if (unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE; git -C "$target" init -q) >/dev/null 2>&1; then
+                log_ok "Git repository initialized (no commit yet)"
+            else
+                log_warn "git init failed in $target — run it yourself, or keep the barrack without git"
+            fi ;;
+        existing) [ "$detail" = "$(cd "$target" && pwd -P)" ] || log_info "Git: inside the repository at $detail" ;;
+        no_git)   log_warn "git not found — the barrack is not a git repository (git init later)" ;;
+        unknown)  log_warn "Git: could not tell whether $target is in a repository ($detail) — left as it is" ;;
+        *)        : ;;
+    esac
+    return 0
+}
+
 cmd_init() {
-    local target="" purpose="" have_purpose=false approval="" memory="" dry_run=false json=false
+    local target="" purpose="" have_purpose=false approval="" memory="" check="" dry_run=false json=false git_mode=on
     local done_items=()
     while [ $# -gt 0 ]; do
         case "$1" in
@@ -1075,6 +1132,8 @@ cmd_init() {
             --done)    [ $# -ge 2 ] || { log_err "--done needs a value"; exit 1; }; done_items+=("$2"); shift ;;
             --approval) [ $# -ge 2 ] && [[ "$2" =~ ^(risky|all)$ ]] || { log_err "--approval risky|all"; exit 1; }; approval="$2"; shift ;;
             --claude-memory) [ $# -ge 2 ] && [[ "$2" =~ ^(off|keep)$ ]] || { log_err "--claude-memory off|keep"; exit 1; }; memory="$2"; shift ;;
+            --check)   [ $# -ge 2 ] && [ -n "$2" ] || { log_err "--check needs a command"; exit 1; }; check="$2"; shift ;;
+            --no-git)  git_mode=off ;;
             --dry-run) dry_run=true ;;
             --json)    json=true ;;
             -*)        log_err "Unknown option: $1 (aib init --help)"; exit 1 ;;
@@ -1086,7 +1145,7 @@ cmd_init() {
     if $json && ! $dry_run; then log_err "--json goes with --dry-run"; exit 1; fi
     local setup=false
     declare -F _aib_init_options >/dev/null && setup=true
-    if ! $setup && { $dry_run || $have_purpose || [ ${#done_items[@]} -gt 0 ] || [ -n "$approval$memory" ]; }; then
+    if ! $setup && { $dry_run || $have_purpose || [ ${#done_items[@]} -gt 0 ] || [ -n "$approval$memory$check" ]; }; then
         log_err "init options unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1
     fi
     # A new barrack starts from the personal defaults (aib defaults); an existing
@@ -1097,7 +1156,7 @@ cmd_init() {
         [ -n "$memory" ] || memory="$(_aib_default claude_memory)"
     fi
     if $dry_run; then
-        _aib_preview init "$target" "$json" -- "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+        _aib_preview init "$target" "$json" "$git_mode" "$have_purpose" "$purpose" "$approval" "$memory" "$check" ${done_items[@]+"${done_items[@]}"}
         return $?
     fi
     if [ ! -d "$target" ]; then
@@ -1111,8 +1170,9 @@ cmd_init() {
 
     _aib_init_files "$target"
     if $setup; then
-        _aib_init_options "$target" "$have_purpose" "$purpose" "$approval" "$memory" ${done_items[@]+"${done_items[@]}"}
+        _aib_init_options "$target" "$have_purpose" "$purpose" "$approval" "$memory" "$check" ${done_items[@]+"${done_items[@]}"}
     fi
+    _aib_init_git "$target" "$git_mode"
 
     # 9. Register in global barrack registry
     register_barrack "$target"
@@ -1886,12 +1946,31 @@ _aib_growth_lines() {
     echo "  - Before ending: audit for missed extractions (no bare '없음' — classify why)"
 }
 
-# _aib_policy_line [dir]: the [AIB POLICY] line from agent.yaml `approval`.
+# _aib_policy_line [dir]: the [AIB POLICY] line from agent.yaml `approval`, and
+# (1.13) an [AIB CHECK] line when agent.yaml `check` names a command.
 _aib_policy_line() {
     case "$(_aib_approval_policy "${1:-.}")" in
         all) echo "[AIB POLICY] 실행 전 승인: 모든 실행 요청 (agent.yaml approval: all) — 새 실행 요청마다 목표·변경 범위·검증 방법을 보이고, 파일 수정이나 명령 실행 전에 승인받는다. 승인받은 대상이나 범위가 달라지면 다시 확인한다." ;;
         *)   echo "[AIB POLICY] 실행 전 승인: 위험한 작업만 (agent.yaml approval: risky) — 조회·질답은 바로 하고, 실행 전에는 목표·범위·검증을 짧게 알린다. 파괴적 변경·외부 전송·범위 확대는 먼저 확인받는다." ;;
     esac
+    local check
+    check="$(_aib_check_value "${1:-.}")"
+    [ -z "$check" ] || echo "[AIB CHECK] 이 배럭의 확인 명령: ${check} (agent.yaml check) — 끝낼 때 이 명령을 돌린 결과를 Check에 적는다. 돌리지 못했으면 미실시와 사유를 적는다."
+}
+
+# _aib_check_value [dir]: agent.yaml `check`, unquoted ("" when absent or empty). A
+# double-quoted value keeps a " #" inside it; an unquoted one ends at " #".
+_aib_check_value() {
+    local line v
+    line=$(grep -m1 '^check:' "${1:-.}/agent.yaml" 2>/dev/null) || { echo ""; return 0; }
+    v="${line#check:}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    if [ "${v:0:1}" = '"' ]; then
+        v=$(printf '%s' "$v" | sed -E 's/^"(([^"\\]|\\.)*)".*$/\1/; s/\\"/"/g; s/\\\\/\\/g')
+    else
+        v=$(printf '%s' "$v" | sed 's/[[:space:]]#.*$//; s/[[:space:]]*$//')
+    fi
+    printf '%s\n' "$v" | tr -d '\r'
 }
 
 # --- End-of-session checks (1.8.1) ---------------------------------------------
@@ -2601,6 +2680,7 @@ cmd_barracks() {
 
     case "$subcmd" in
         add) shift; cmd_barracks_add "$@" ;;
+        audit) shift; cmd_barracks_audit "$@" ;;
         list)
             echo -e "${CYAN}Registered Barracks${NC}" >&2
             echo "" >&2
@@ -2685,7 +2765,7 @@ cmd_barracks() {
             fi
             ;;
         *)
-            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]>"
+            log_err "Usage: aib barracks <add|list|remove|route|refresh|gc [--dry-run]|audit [path] [--json|--request]>"
             exit 1
             ;;
     esac
@@ -3066,7 +3146,7 @@ cmd_sync() {
     # 1.9.0: structured preview (CommandCenter) — the real steps on a scratch copy.
     if $json; then
         declare -F _aib_preview >/dev/null || { log_err "sync --json unavailable: ${_AIB_SETUP_SH} missing (reinstall aib)"; exit 1; }
-        _aib_preview sync "$target" true -- $($growth && echo growth)
+        _aib_preview sync "$target" true - $($growth && echo growth)
         return $?
     fi
 
@@ -3422,7 +3502,7 @@ case "${1:-}" in
         echo "aib — AI Barracks CLI v${AIB_VERSION}"
         echo ""
         echo "Commands:"
-        echo "  init [path]                    Initialize barrack + configure hooks"
+        echo "  init [path]                    Initialize barrack + configure hooks (+ git init; aib init --help)"
         echo "  install <claude|codex>         Install a missing agent CLI the official way (asks first)"
         echo "  doctor [--json]                Which claude/codex aib runs, hooks, Claude auto memory, Codex memories"
         echo "  update                         Update aib when a newer release is out (Homebrew; asks first)"
@@ -3457,6 +3537,7 @@ case "${1:-}" in
         echo "  sync --dry-run --json [path]   What sync would create/update/keep, and the GROWTH.md policy"
         echo "  sync --growth-policy [path]    Switch GROWTH.md's correction rows to the 1.9.0 policy"
         echo "  barracks add <path> [--json]   Register an existing barrack (no project file changes)"
+        echo "  barracks audit [path] [--json|--request]  Template features this barrack does not use yet, how to fix each"
         echo "  defaults get|set <key> [value] Personal defaults: approval, claude_memory (new barracks), recall (this Mac)"
         echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"

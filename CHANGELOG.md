@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.13.0] - 2026-12-20
+
+Templates that reach old and new barracks. `aib sync` fits a barrack's files to the templates, but it cannot fill what a person writes (SOUL Purpose, Done Criteria), switch the user's GROWTH policy or fix old rules — so a barrack made two versions ago kept running without half of what aib now offers, and nothing said so. `aib barracks audit` lists those gaps with the way to fix each, `aib init` looks at the folder for a check command and makes the folder a git repository, and two lines from Felix Rieseberg's [How to be more ambitious](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) go into the templates. Design: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib barracks audit                         # per barrack: what it does not use yet, and how to fix each
+aib sync                                   # adds check: "" to agent.yaml and the new sentence to the protocol block
+```
+
+- CommandCenter 2.9 shows the audit on each barrack and in the maintenance queue; it needs this aib.
+- Hooks are unchanged (Codex: nothing to trust again).
+
+### Added
+- **`aib barracks audit [path] [--json|--request]`**: per template feature, whether this barrack uses it — what sync would still change (`template`), an empty or placeholder SOUL Purpose, the template's Done Criteria left as they are, no check command, the old GROWTH correction policy, default skills you edited, rules with no condition (1.12), RULES.md over its ceiling, empty `wiki/Aliases.md` with 3+ topics, no git repository, and how many of the last 10 ended sessions wrote Done and a Check result. Each item has a state (ok, missing, empty, legacy, over, off, info), the aib version it came in (`since`, and `new` when that is after the barrack's last sync) and a fix: `sync`, `input` (SOUL.md / agent.yaml), `choice` (`aib sync --growth-policy`), `agent`, `command` (`git init`) or none. `--request` prints a request for an agent: read the folder, propose for each gap the agent can help with, change nothing until you pick. Reads only — no file changes, no agent, no network; the sync part runs the real steps on a scratch copy like the sync preview, and a difference in the `aib_version` stamp alone is no change.
+- **A barrack's check command** (agent.yaml `check:`): `aib init --check "<command>"` writes it; `aib init --dry-run --json` lists `detected.check_candidates` found from the folder's files alone (executable `tests/run.sh`, `npm test` unless it is npm's placeholder, a Makefile `test:` target, pytest config, `swift test`, `cargo test`, `go test ./...`). When it is set, SessionStart adds `[AIB CHECK]` after `[AIB POLICY]` (Claude and Codex): write this command's result in Check at the end, or `미실시` with the reason. The template has `check: ""`, which `aib sync` adds to old barracks. The preview's `agent` has `check`.
+- **`aib init` makes the barrack a git repository** ([ai-barracks-cc#1](https://github.com/ai-barracks/ai-barracks-cc/issues/1) "Git 초기화가 안된 Barrack"): a folder that is in no repository gets `git init` (no commit, your git config decides the branch name; the `.gitignore` init lays down already keeps `sessions/.live/` and the other machine-local files out). A folder inside a repository — a barrack in a monorepo — is left as it is and init names the repository; `--no-git` skips git. When git cannot tell (a repository owned by someone else, "dubious ownership") init warns and leaves it. git's answer is read with `LC_ALL=C`, so a translated git does not hide "not a git repository", and `GIT_DIR`/`GIT_WORK_TREE` in the environment are ignored. `aib barracks add` still changes nothing.
+- The preview says which: `aib init --dry-run` prints a `git` line, and `--json` has `git: {state: init|existing|off|no_git|unknown, toplevel, message}` (`null` for sync), so CommandCenter can show it before making the barrack.
+- **Templates** (from Rieseberg's essay): "새 작업을 받을 때" step 2 adds one sentence — when a request is one step of a larger result, write that result in a line, and when the same work keeps coming back, write a way to end the repetition and the access it needs (data, a machine, a permission) as a proposal. SOUL `## Done Criteria` gets a hint comment: concrete enough to check — a number, a command, a screen.
+
+### Fixed
+- **A placeholder SOUL Purpose read as written** (since 1.9.0): the "(미정 …" check in the Purpose reader compared characters with bytes, so `aib init --dry-run --json`, `aib barracks add` and CommandCenter showed the template's placeholder as the barrack's purpose. It reads as none now.
+- **`aib recall --deadline` could answer after its deadline** (seen once in macOS CI): the deadline was an alarm only, and macOS may deliver a very short timer after the work is done. An answer finished past the deadline is now "timeout" too, as the hook expects.
+
+### Tests
+- `tests/test_barrack_audit.sh` (fails on 1.12.1 at "init full": no `--check`, no `barracks audit`): a barrack made with every option is all ok and the audit changes no file; a plain one has Purpose, Done Criteria and check empty with candidates, and a request with only the agent's items; a 1.8 barrack (no check or approval key, old GROWTH rows, an old protocol block, rules with no condition, topics without aliases); a stamp-only difference; RULES over the ceiling; Done·Check counts; errors.
+- `tests/test_init_check.sh` (fails on 1.12.1 at "candidates for none"): detection from files, `--check` quoting, sync adding the key, `[AIB CHECK]` in Claude, Codex and the preview.
+- `tests/test_init_git.sh` (fails on 1.12.1 at "preview git: null"): a new repository with no commit, a sub-folder of a repository, `--no-git`, `GIT_DIR` in the environment, and a git that cannot tell or answers in Korean. `tests/test_barrack_setup.sh` leaves `.git/` out of its comparison of the preview with what init made.
+- `tests/test_recall.sh`: the deadline with the alarm held back (SIGALRM blocked by the parent) still answers "timeout" (fails on 1.12.1).
+
 ## [1.12.1] - 2026-12-16
 
 ### Upgrade

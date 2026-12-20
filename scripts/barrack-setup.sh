@@ -3,6 +3,7 @@
 #
 #   aib defaults get [key] [--json] | set <key> <value>   personal defaults for NEW barracks
 #   aib init <path> --purpose T --done T... --approval risky|all --claude-memory off|keep
+#            [--check CMD] [--no-git]       (--check and its candidates in the preview: 1.13)
 #   aib init <path> --dry-run [--json]    what init would create or change (nothing written)
 #   aib sync [path] --dry-run --json      the same for sync, plus the GROWTH.md correction policy
 #   aib sync [path] --growth-policy       switch GROWTH.md's correction rows to the 1.9.0 policy
@@ -168,11 +169,13 @@ _aib_file_mode() { "${AIB_PERL:-perl}" -e 'printf "%o\n", (stat $ARGV[0])[2] & 0
 
 _AIB_APPROVAL_COMMENT="  # 실행 전 승인 — risky: 위험한 작업만 확인 | all: 모든 실행 요청 전 계획·승인 (Claude는 plan mode)"
 
-# _aib_init_options <target> <purpose set?> <purpose> <approval|""> <memory|""> [done...]
+_AIB_CHECK_COMMENT="  # 확인 명령 — 이 배럭의 작업이 맞는지 보는 명령 (예: tests/run.sh). 세션 시작 때 알리고, 끝낼 때 Check에 그 결과를 적는다"
+
+# _aib_init_options <target> <purpose set?> <purpose> <approval|""> <memory|""> <check|""> [done...]
 # (bin/aib runs with set -e: every step that may fail is in an || or && list.)
 _aib_init_options() {
-    local target="$1" have_purpose="$2" purpose="$3" approval="$4" memory="$5" rc
-    shift 5
+    local target="$1" have_purpose="$2" purpose="$3" approval="$4" memory="$5" check="$6" rc
+    shift 6
     if [ "$have_purpose" = true ] && [ -n "$purpose" ]; then
         rc=0; printf '%s\n' "$(printf '%s' "$purpose" | tr '\n\r' '  ')" | _aib_md_section_set "$target/SOUL.md" Purpose || rc=$?
         case $rc in 0) log_ok "SOUL.md Purpose" ;; 5) log_warn "SOUL.md Purpose already written — kept" ;; *) log_warn "SOUL.md Purpose not set ($rc)" ;; esac
@@ -195,11 +198,36 @@ _aib_init_options() {
                 && log_ok ".claude/settings.json permissions.defaultMode: plan (Claude starts in plan mode)"
         fi
     fi
+    if [ -n "$check" ]; then
+        _aib_yaml_set_line "$target/agent.yaml" check "check: $(_aib_yaml_quote "$check")${_AIB_CHECK_COMMENT}" && log_ok "agent.yaml check: $check"
+    fi
     if [ "$memory" = off ]; then
         _aib_claude_settings_merge "$target" '.autoMemoryEnabled = false' \
             && log_ok ".claude/settings.json autoMemoryEnabled: false (corrections go to RULES.md, not a machine-local memory)"
     fi
     return 0
+}
+
+# --- Check command candidates (1.13) -------------------------------------------------
+# _aib_check_candidates <dir>: [{command, source}] from the folder's files alone — nothing
+# is run. Fixed order; a folder that does not exist has none.
+_aib_check_candidates() {
+    local d="$1"
+    {
+        [ -f "$d/tests/run.sh" ] && [ -x "$d/tests/run.sh" ] && printf '%s\t%s\n' "tests/run.sh" "tests/run.sh"
+        if [ -f "$d/package.json" ] && jq -e '(.scripts.test // "") as $t | ($t | type) == "string" and $t != ""
+                and ($t | test("no test specified") | not)' "$d/package.json" >/dev/null 2>&1; then
+            printf '%s\t%s\n' "npm test" "package.json"
+        fi
+        [ -f "$d/Makefile" ] && grep -q '^test[[:space:]]*:' "$d/Makefile" 2>/dev/null && printf '%s\t%s\n' "make test" "Makefile"
+        if [ -f "$d/pytest.ini" ]; then printf '%s\t%s\n' "pytest" "pytest.ini"
+        elif [ -f "$d/pyproject.toml" ] && grep -qF '[tool.pytest' "$d/pyproject.toml" 2>/dev/null; then printf '%s\t%s\n' "pytest" "pyproject.toml"
+        elif [ -f "$d/setup.cfg" ] && grep -qF '[tool:pytest]' "$d/setup.cfg" 2>/dev/null; then printf '%s\t%s\n' "pytest" "setup.cfg"
+        fi
+        [ -f "$d/Package.swift" ] && printf '%s\t%s\n' "swift test" "Package.swift"
+        [ -f "$d/Cargo.toml" ] && printf '%s\t%s\n' "cargo test" "Cargo.toml"
+        [ -f "$d/go.mod" ] && printf '%s\t%s\n' "go test ./..." "go.mod"
+    } | jq -R -s -c '[split("\n")[] | select(length > 0) | split("\t") | {command: .[0], source: .[1]}]'
 }
 
 # --- Previews: run the real steps on a scratch copy, then compare -------------------
@@ -256,7 +284,10 @@ _aib_managed_json() {
 _aib_soul_json() {
     local f="$1/SOUL.md"
     [ -f "$f" ] || { echo '{"purpose":null,"done_criteria":[]}'; return 0; }
+    # (use utf8: the "(미정" literal below must be characters, like the file it is
+    # matched against — without it a placeholder Purpose read as written, 1.9–1.12.)
     "${AIB_PERL:-perl}" -CSDA -MJSON::PP -e '
+        use utf8;
         local $/; open(my $in, "<", $ARGV[0]) or exit 3; my $t = <$in>;
         my $sec = sub { my $h = shift; $t =~ /^## \Q$h\E[ \t]*\n(.*?)(?=^## |^<!-- AIB:SOUL:END -->|\z)/ms ? $1 : "" };
         (my $p = $sec->("Purpose")) =~ s/<!--.*?-->//gs;
@@ -273,9 +304,9 @@ _aib_yaml_value() {  # <file> <key>: the top-level scalar, unquoted, comment rem
     sed -n "s/^$2:[[:space:]]*//p" "$1" 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//; s/^"\(.*\)"$/\1/; s/[[:space:]]*$//'
 }
 
-# _aib_preview <kind: init|sync> <target> <json?> -- <step args...>
+# _aib_preview <kind: init|sync> <target> <json?> <git: on|off for init, - for sync> <step args...>
 _aib_preview() {
-    local kind="$1" target="$2" json="$3" scratch name before after files exists=false; shift 4
+    local kind="$1" target="$2" json="$3" git_mode="$4" scratch name before after files exists=false git_plan='null'; shift 4
     [ -f "$target/agent.yaml" ] && exists=true
     name="$(basename "$(cd "$target" 2>/dev/null && pwd || echo "$target")")"
     scratch="$(mktemp -d "${TMPDIR:-/tmp}/aib-preview.XXXXXX")" || return 1
@@ -289,34 +320,49 @@ _aib_preview() {
           if [ "${1:-}" = growth ]; then _aib_growth_policy_apply "$after"; fi ) >/dev/null 2>&1 || true
     fi
     files="$(_aib_preview_diff "$before" "$after")"
+    if [ "$kind" = init ]; then
+        local plan; plan="$(_aib_git_plan "$target" "$git_mode")"
+        git_plan=$(jq -cn --arg s "${plan%%$'\t'*}" --arg d "${plan#*$'\t'}" \
+            '{state: $s, toplevel: (if $s == "existing" then $d else null end), message: (if $s == "unknown" then $d else null end)}')
+    fi
     local out
     out=$(jq -cn --arg kind "$kind" --arg target "$target" --argjson exists "$exists" --argjson files "$files" \
         --argjson soul "$(_aib_soul_json "$after")" \
         --argjson managed "$(_aib_managed_json "$before")" \
         --arg description "$(_aib_yaml_value "$after/agent.yaml" description)" \
         --arg approval "$(_aib_approval_policy "$after")" \
+        --arg check "$(_aib_check_value "$after")" \
+        --argjson candidates "$(_aib_check_candidates "$target")" \
         --arg policy "$(_aib_policy_line "$after")" \
         --arg growth "$(_aib_growth_policy "$before")" \
         --arg growth_after "$(_aib_growth_policy "$after")" \
         --arg protocol "$(cat "$TEMPLATE_DIR/session-memory-protocol.md")" \
         --arg settings "$(cat "$after/.claude/settings.json" 2>/dev/null)" \
-        --arg settings_before "$(cat "$before/.claude/settings.json" 2>/dev/null)" '
+        --arg settings_before "$(cat "$before/.claude/settings.json" 2>/dev/null)" --argjson git "$git_plan" '
         {schema: 1, kind: $kind, target: $target, barrack_exists: $exists,
          files: $files,
          managed_skills: $managed,
          summary: {create: [$files[] | select(.action == "create")] | length,
                    update: [$files[] | select(.action == "update")] | length,
                    keep:   [$files[] | select(.action == "keep")] | length},
-         soul: $soul, agent: {description: $description, approval: $approval},
+         soul: $soul, agent: {description: $description, approval: $approval, check: $check},
+         detected: {check_candidates: $candidates},
          claude_settings: (if $settings == "" then null else ($settings | fromjson? // null) end),
          claude_settings_changed: ($settings != $settings_before),
          growth_policy: {current: $growth, after: $growth_after, update_available: ($growth == "legacy")},
+         git: $git,
          prompt_preview: {policy_line: $policy, protocol: $protocol}}')
     rm -rf "$scratch"
     if [ "$json" = true ]; then printf '%s\n' "$out"; return 0; fi
     jq -r '
         "\(.kind) preview — \(.target)\(if .barrack_exists then " (existing barrack)" else "" end): \(.summary.create) create, \(.summary.update) update, \(.summary.keep) keep",
         (.files[] | select(.action != "keep") | "  \(.action)  \(.path)"),
+        (if .git == null then empty
+         elif .git.state == "init" then "  git     init — a new repository, no commit"
+         elif .git.state == "existing" then "  git     inside the repository at \(.git.toplevel)"
+         elif .git.state == "off" then "  git     skipped (--no-git)"
+         elif .git.state == "no_git" then "  git     not installed — the barrack will not be a repository"
+         else "  git     could not tell (\(.git.message)) — left as it is" end),
         (if .growth_policy.update_available then "  GROWTH.md: 교정 정책이 옛 문구입니다 — 바꾸려면 aib sync --growth-policy (선택)" else empty end)' <<<"$out" >&2
 }
 

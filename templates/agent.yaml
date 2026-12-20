@@ -2,6 +2,7 @@ name: {{WORKSPACE_NAME}}
 version: 0.1.0
 description: "AI workspace powered by AI Barracks"
 approval: risky  # 실행 전 승인 — risky: 위험한 작업만 확인 | all: 모든 실행 요청 전 계획·승인 (Claude는 plan mode)
+check: ""  # 확인 명령 — 이 배럭의 작업이 맞는지 보는 명령 (예: tests/run.sh). 세션 시작 때 알리고, 끝낼 때 Check에 그 결과를 적는다
 
 models:
   primary: runtime-default  # Descriptive metadata; CLI/runtime chooses available models

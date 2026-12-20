@@ -44,7 +44,7 @@ jq -e '.kind == "init" and .barrack_exists == false and .summary.update == 0 and
     || fail "preview content: $(jq -c 'del(.files, .prompt_preview)' "$TMP/preview.json")"
 "$AIB" init "$TMP/new" "${args[@]}" </dev/null >/dev/null 2>&1 || fail "init with options"
 diff <(jq -r '.files[].path' "$TMP/preview.json" | LC_ALL=C sort) \
-     <(cd "$TMP/new" && find . \( -type f -o -type l \) -not -path './sessions/*' | sed 's|^\./||' | LC_ALL=C sort) >/dev/null \
+     <(cd "$TMP/new" && find . \( -type f -o -type l \) -not -path './sessions/*' -not -path './.git/*' | sed 's|^\./||' | LC_ALL=C sort) >/dev/null \
     || fail "preview file list differs from what init made"
 pass "init --dry-run --json: nothing written; same files and values as the real init (approval from defaults)"
 
