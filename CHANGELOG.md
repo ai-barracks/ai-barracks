@@ -44,6 +44,10 @@ aib sync                                   # adds skills/deepen and its row in t
   - The two E5 log lines.
   - No model names.
 - `tests/test_init_parity.sh` fails on 1.14.0 at "init did not create skills/deepen/SKILL.md".
+- `tests/test_skills_wiring.sh`:
+  - The skills table header now counts three default skills.
+  - The new Test 12 checks deepen's copy, its `.claude`/`.agents` links and its row in all three files.
+  - macOS CI found the old count of two on the first push of this branch. This container could not run the test, because it uses macOS `sed -i ''` and `md5`.
 - `tests/test_skill_trigger_parse.sh` fails on 1.14.0 at the deep+ judge. It checks:
   - deepen detection in Claude and Codex records, and that it is not confused with learning-mode.
   - The deep kinds.
