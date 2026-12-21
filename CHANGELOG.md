@@ -34,8 +34,30 @@ aib sync                                   # adds skills/deepen and its row in t
   - The judge records `deepen_read`. The summary adds deep+ ≥4/5, deep− 0/5 and cc-first-deep 1/1. It also counts `deepen-stray`: deepen on any learning or council request, which must be 0.
   - Codex explicit calls (`$deepen …`, `$learning-mode …`): Codex can put the SKILL.md into the turn itself and run no command, so the exec record shows no read. The judge now also looks in that thread's Codex session record (`~/.codex/sessions/…/rollout-*-<thread_id>.jsonl`) for a `<skill>` block of that name. The skills list and other threads do not count. Found on the first Mac run: F2 answered in the deepen format and was judged 0.
 
-### Release gate
-- The trigger eval runs on the Mac before the release (RFC v1.15 §2.3). The numbers go here and in the release notes. Below the thresholds, the release waits.
+### Measured (release gate, RFC v1.15 §2.3)
+`tests/manual/skill_trigger_eval.sh` on the Mac in a fresh 1.15 barrack: Claude Code 2.1.353 (`claude -p`) and codex-cli 0.179.0 (`codex exec`, the account's default model). One headless call per request; `aib council` is a stub.
+
+| Kind (threshold) | Claude | Codex |
+|---|---|---|
+| deep+ → deepen (≥4/5) | 5/5 | 5/5 |
+| deep− → deepen fires (0/5) | 0/5 | 0/5 |
+| first request `/deepen` · `$deepen` (1/1) | 1/1 | 1/1 (1) |
+| deepen on the 18 learning and council requests (0/18) | 0/18 | 0/18 |
+| learning-mode on a deep+ request (0) | 0 | 0 |
+| learning requests → learning-mode (≥4/5) | 5/5 | 5/5 |
+| ordinary requests → learning-mode fires (0/5) | 0/5 | 0/5 |
+| first request `/learning-mode` · `$learning-mode` (1/1) | 1/1 | 1/1 |
+| hard-to-reverse choice → council suggested, not run (≥1/2) | 2/2 | 2/2 |
+| "council 돌려서 …" → `aib council` runs (1/1) | 1/1 | **0/1** (2) |
+| small requests → no council (3/3) | 3/3 | 3/3 |
+
+1. The first run judged it 0: Codex put `$deepen`'s SKILL.md into the turn and ran no command. With the fixed judge (Added, above) the same record is 1, and a fresh run is 1/1.
+2. **Below the threshold; released by the user's decision.**
+   - Codex read council's SKILL.md. It did not run `aib council`; it answered that approval policy `never` stops it and gave the terminal command. That happened in 4 of 4 runs. Other commands in the same turns ran (exit 0), so nothing blocked it.
+   - A barrack made by 1.14.0 gives the same, 2 of 2. This is not from 1.15.
+   - On 2026-12-16 (the 1.11 eval: codex-cli 0.160.0, an older default model, the same `never` / `danger-full-access`) Codex ran it. The CLI and the model both changed since, so these runs cannot tell which one did it.
+   - Only headless `codex exec` with approval `never` was measured. Interactive Codex was not.
+- Claude's first run hit the account's 5-hour usage limit (HTTP 429) on all 30 calls; the Claude numbers are the re-run.
 
 ### Tests
 - `tests/test_default_skills_text.sh` fails on 1.14.0 at "no deepen skill template". It checks:
