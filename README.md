@@ -514,7 +514,7 @@ Anthropic Institute의 [Evidence from scaling agents at Anthropic](https://www.a
 
 ```bash
 aib barracks audit                     # 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법
-aib barracks audit ~/pipeline --json   # CommandCenter 2.9의 "배럭 점검"이 읽는 결과
+aib barracks audit ~/pipeline --json   # CommandCenter 2.9+의 "템플릿 점검"이 읽는 결과
 aib barracks audit --request           # 빈 곳마다 안을 내 달라는 요청문 — 에이전트에게 그대로 준다
 aib init ~/app --check "npm test"      # 확인 명령을 agent.yaml check:에
 aib init ~/app --dry-run --json        # … detected.check_candidates: 폴더에서 찾은 확인 명령 후보
@@ -563,7 +563,7 @@ Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models]
 | 모델에게 자기 결과를 판정시키지 않는다. 가장 좋은 판정자는 모델이 돌려 바로 결과를 받는 도구다 | 배럭의 확인 명령(`check:`)과 `[AIB CHECK]` (1.13). aib가 직접 돌려 종료 코드로 판정하고 Check에 적는 `aib check run` (1.14) |
 | 역할극이 아니라 그 사람이 하는 조사를 하게 한다 | council 반대론자가 반증할 원자료, 그 자료로 할 검사(결론을 버릴 결과까지), 같은 근거의 다른 가설을 낸다 (1.14) |
 | "더 큰 버전이 아니라 더 깊은 버전"을 요구하는 프롬프트 | 요청할 때만 켜지는 기본 스킬 `deepen`: 전문가라면 더 할 일·원자료·도구·바깥 판정을 먼저 답하고, 다시 쓴 요청을 사람이 고른다 (1.15, 실험 E5) |
-| (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 배럭 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
+| (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 템플릿 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
 
 들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md), [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md), [docs/rfcs/v1.15-deepen.md](docs/rfcs/v1.15-deepen.md).
 
@@ -888,7 +888,7 @@ Hacker News의 [Ask HN: How do I stop getting dumber](https://news.ycombinator.c
 
 CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 
-[**AI Barracks CommandCenter 2**](https://github.com/ai-barracks/ai-barracks-cc) — Swift + [libghostty](https://github.com/ghostty-org/ghostty)로 만든 macOS 네이티브 앱(Apple Silicon, macOS 14+, `aib` 1.6.0 이상). [최신 릴리스](https://github.com/ai-barracks/ai-barracks-cc/releases/latest)
+[**AI Barracks CommandCenter 2**](https://github.com/ai-barracks/ai-barracks-cc) — Swift + [libghostty](https://github.com/ghostty-org/ghostty)로 만든 macOS 네이티브 앱(Apple Silicon, macOS 14+, `aib` 1.6.0 이상 — 새 기능은 아래 목록의 aib 버전부터, 최신 aib 권장). [최신 릴리스](https://github.com/ai-barracks/ai-barracks-cc/releases/latest)
 
 - 🤖 배럭별 에이전트 작업면: Claude Code·Codex를 분할 터미널로 띄우고 에이전트 목록에서 상태·작업을 확인 (앱을 꺼도 세션 유지)
 - 🔔 주의 · 작업 중: 입력을 기다리거나 끝났는데 안 본 세션을 모든 배럭에서 한눈에
@@ -900,7 +900,12 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
 - ⬆️ 앱 안 업데이트(CC 2.2.0+)와 **aib 업데이트 알림**(CC 2.2.1+): 새 aib가 나오면 사이드바 aib 버전 아래 버튼 → 터미널 칸에서 `aib update`
-- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6 — 출시 전, aib 1.10.0): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
+- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6, aib 1.10.0+): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
+- 🎓 **학습 모드 시작**(CC 2.7, aib 1.11+): 주제를 적으면(⌘⇧L, ⌘K, New Agent 막대) 새 칸의 Claude·Codex가 기본 스킬 `learning-mode`로 시작해 정답 대신 질문으로 가르칩니다
+- 🔎 **교차 확인·모델 표시**(CC 2.8, aib 1.12+): History에서 세션을 연 쪽이 아닌 클라이언트가 기록만 읽고 Done 충족을 판정(`aib verify`), 에이전트 목록의 "모델: …" 줄, 계정에 없는 Codex 설정 모델 알림
+- 🩺 **템플릿 점검·새 배럭 세팅**(CC 2.9, aib 1.13+): 배럭 정보 패널의 "템플릿 점검"(`aib barracks audit`)이 옛 배럭이 쓰지 못하는 기능을 보여 주고 빈 곳마다 고치는 화면(Sync·SOUL·agent.yaml·교정 정책·Git)으로 보냄 — 사람이 정할 빈 곳은 에이전트에게 안을 받아 고른 것만 반영. 새 배럭은 폴더에서 찾은 확인 명령 후보와 Git 저장소로 시작하고, 만든 직후 Claude와 빈 곳을 채울 수 있음. Git 저장소가 아닌 배럭에는 "Git 저장소 만들기"
+- ✅ **확인 명령 실행**(CC 2.10, aib 1.14+): History 세션 머리에서 aib가 배럭의 확인 명령을 돌려 종료 코드로 판정(`aib check run`), aib가 적은 Check에는 칩에 "· aib", 에이전트가 다시 쓴 결과는 "자기 신고"로 구분
+- 🪜 **깊게 시작**(CC 2.11, aib 1.15+, 실험 E5): 할 일을 적으면(⌘K, New Agent 막대의 "깊게") 새 칸의 Claude·Codex가 기본 스킬 `deepen`으로 시작해, 손대기 전에 더 깊은 버전의 요청을 제안하고 고른 뒤 진행
 
 **CC가 쓰는 aib 기능**: 에이전트는 `aib start <client>`로 띄우고(CC 2.2.1부터 사용자의 터미널과 같은 PATH로 — 앱이 터미널과 다른 claude를 쓰거나 못 찾던 문제 해결, claude·codex가 없으면 aib 1.6.2가 그 칸에서 설치를 물음), History의 Continue는 CC 2.3.0부터 `aib handoff --json`으로 근거를 보여 준 뒤 `--write`로 만든 인계 파일을 가리키는 프롬프트로 띄우며, 상태(작업 중·입력 대기·완료)는 hook이 쓰는 `sessions/.live/` sidecar로 봅니다. Codex 상태는 Codex hook이 설치되고(`aib init`/`aib sync`가 전역으로 설치, v1.6.2) Codex `/hooks`에서 한 번 신뢰된 뒤에 보입니다. 터미널을 X로 바로 닫으면 aib의 SessionEnd hook(Claude)·래퍼(Codex)가 세션 기록(SESSIONS.md·Status·Ended·봉인)은 닫지만, 에이전트가 하는 Growth Audit은 빠집니다 — 이때는 다음 세션 시작 때 `[AIB VIOLATION]`/"no Wiki Extractions" 안내로 사후 정리를 요청합니다.
 
