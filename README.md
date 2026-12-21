@@ -524,6 +524,19 @@ aib init ~/app --dry-run --json        # … detected.check_candidates: 폴더�
 - **확인 명령** (`agent.yaml` `check:`): 정해 두면 세션 시작 때 `[AIB CHECK]` 한 줄로 알리고, 에이전트는 끝낼 때 그 명령의 결과를 Check에 적습니다(못 돌렸으면 `미실시`와 사유). `aib init`은 폴더의 파일만 보고 후보를 찾습니다(실행 가능한 `tests/run.sh`, `npm test`, `make test`, pytest, `swift test`, `cargo test`, `go test ./...`).
 - **Git**: `aib init`은 저장소 밖 폴더를 `git init`(커밋 없음)으로 저장소로 만듭니다. 저장소 안의 폴더면 그대로 두고, `--no-git`이면 하지 않습니다.
 
+### 바깥 판정: 확인 명령은 aib가 돌린다 (v1.14)
+
+```bash
+aib check run --session <세션 ID>      # agent.yaml check를 돌리고, 종료 코드로 판정한 결과를 그 세션의 Check에
+aib check run -- npm test -- -t api    # 다른 명령 (세션 없이: 결과만 출력)
+aib check run --session <ID> --json    # sessions/.checks/runs/<ID>.json과 같은 한 줄
+```
+
+- **왜**: 1.8부터 세션은 Check 결과를 스스로 적었고, 종료 검사는 결과가 있는지만 봤습니다. "통과"를 판정한 것은 모델이었습니다. 이제 명령은 aib가 돌리고 종료 코드가 판정합니다(0 통과, 그 밖 실패, 시간 초과 실패).
+- **세션에 남는 것**: 활성 세션이면 머리말의 Check 줄을 aib가 바꿉니다(`` `npm test` — aib check run, exit 0, 12초 → 통과``). 실행 기록(명령·결과·종료 코드·시간·출력 끝 40줄)은 `sessions/.checks/runs/<ID>.json`에 남습니다. 끝난 세션은 파일을 그대로 두고 기록만 씁니다.
+- **알리는 말**: `[AIB CHECK]` 줄이 그 세션의 `aib check run --session <ID>`을 알려 줍니다. `aib verify`는 실행 기록을 근거로 읽고, `aib barracks audit`은 최근 세션 가운데 aib가 Check를 적은 수를 셉니다.
+- **하지 않는 것**: 세션 끝 hook이 확인 명령을 자동으로 돌리지는 않습니다(몇 분 걸리는 시험도 있고, hook은 시간 제한이 짧습니다). 돌리는 것은 에이전트나 사람의 일이고, 그 결과는 aib가 받아 적습니다.
+
 ### 설계 노트: Rieseberg 글을 읽고 우리 식으로 바꾼 것
 
 Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/)(2026-10-13)는 모델을 더 크게 쓰는 방법을 셋으로 나눕니다. "그다음에 무슨 일이 일어나길 원하나"까지 맡기기(Altitude), 전문가의 도구와 원자료로 파고들되 판정은 모델 밖의 도구에 맡기기(Depth), 여러 분야의 사람이 실제로 하는 일을 끌어오기(Range)입니다. 배럭에 비춰 보니 다섯 가지를 가져올 수 있었습니다. 다만 템플릿에 넣기만 하면 옛 배럭에는 닿지 않습니다. 그래서 닿는 길을 먼저 만들었습니다.
@@ -532,12 +545,12 @@ Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models]
 |---|---|
 | 요청 너머의 결과를 맡긴다. 그러려면 작업 방식을 바꿔야 한다(크래시 리포트 접근, 버전↔커밋 연결, 검증용 기기) | "새 작업을 받을 때" 2단계에 한 문장: 더 큰 결과를 한 줄로 적고, 되풀이되는 일이면 되풀이를 없앨 방법과 필요한 접근을 제안으로 적는다. 실행 범위는 3단계("손은 좁게")가 그대로 막는다 (1.13) |
 | 구체적이고 어려운 목표가 "최선을 다하라"보다 낫다 (Locke·Latham) | SOUL Done Criteria 안내: 숫자·명령·화면처럼 확인할 수 있게 (1.13) |
-| 모델에게 자기 결과를 판정시키지 않는다. 가장 좋은 판정자는 모델이 돌려 바로 결과를 받는 도구다 | 배럭의 확인 명령(`check:`)과 `[AIB CHECK]` (1.13). 다음은 aib가 직접 돌려 기록하는 `aib check run` (1.14 예정) |
-| 역할극이 아니라 그 사람이 하는 조사를 하게 한다 | council 반대론자를 "반증할 원자료와 검사"로 바꾸기 (1.14 예정) |
+| 모델에게 자기 결과를 판정시키지 않는다. 가장 좋은 판정자는 모델이 돌려 바로 결과를 받는 도구다 | 배럭의 확인 명령(`check:`)과 `[AIB CHECK]` (1.13). aib가 직접 돌려 종료 코드로 판정하고 Check에 적는 `aib check run` (1.14) |
+| 역할극이 아니라 그 사람이 하는 조사를 하게 한다 | council 반대론자가 반증할 원자료, 그 자료로 할 검사(결론을 버릴 결과까지), 같은 근거의 다른 가설을 낸다 (1.14) |
 | "더 큰 버전이 아니라 더 깊은 버전"을 요구하는 프롬프트 | 요청할 때만 켜지는 기본 스킬 `deepen` (1.15 예정, 실험) |
 | (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 배럭 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
 
-들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md).
+들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md), [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md).
 
 ---
 
@@ -637,7 +650,8 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
 | `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
 | `aib rules candidates [--json]` | 두 세션에서 받은 교정 → 규칙 후보 (근거, 비슷한 규칙, repeat·ineffective·conflict) (v1.9). 적용 조건이 없으면 `no_condition` 경고 (v1.12, `rules check`도) |
-| `aib verify <id> [--by claude\|codex] [--model M] [--json]` | 다른 클라이언트가 세션 기록만 읽고 Done 충족을 판정 — `sessions/.checks/<id>.json` (v1.12) |
+| `aib verify <id> [--by claude\|codex] [--model M] [--json]` | 다른 클라이언트가 세션 기록만 읽고 Done 충족을 판정 — `sessions/.checks/<id>.json` (v1.12). `aib check run` 기록이 있으면 함께 읽음 (v1.14) |
+| `aib check run [--session ID] [--timeout SEC] [--json] [-- <명령>]` | agent.yaml `check`(또는 준 명령)를 aib가 돌려 종료 코드로 판정 — 활성 세션의 Check 줄과 `sessions/.checks/runs/<ID>.json`에 (v1.14) |
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
 | `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |

@@ -43,11 +43,12 @@ _aib_audit_rules_nocond() {
         | {count: ($no | length), lines: $no, total: length}'
 }
 
-# _aib_audit_done_check <target>: {sessions, done, check} over the 10 most recent ended
-# sessions that have a Task — how many wrote a Done and a Check result.
+# _aib_audit_done_check <target>: {sessions, done, check, ran} over the 10 most recent
+# ended sessions that have a Task — how many wrote a Done and a Check result, and (1.14)
+# how many Check results aib wrote from `aib check run`.
 _aib_audit_done_check() {
-    local target="$1" f id status task dn check result n=0 d=0 c=0
-    [ -d "$target/sessions" ] || { echo '{"sessions":0,"done":0,"check":0}'; return 0; }
+    local target="$1" f id status task dn check result run n=0 d=0 c=0 r=0
+    [ -d "$target/sessions" ] || { echo '{"sessions":0,"done":0,"check":0,"ran":0}'; return 0; }
     while IFS= read -r id; do
         f="$target/sessions/$id.md"
         [ -f "$f" ] && ! [ -L "$f" ] && [ -r "$f" ] || continue
@@ -63,11 +64,15 @@ _aib_audit_done_check() {
             result="${check##*→}"; result="${result#"${result%%[![:space:]]*}"}"
             [ -n "$result" ] && [[ "$result" != "(pending)"* ]] && c=$((c + 1))
         fi
+        # 1.14: Check is the result aib wrote from `aib check run` (its record says so).
+        run="$target/sessions/.checks/runs/$id.json"
+        if [ -n "$check" ] && [ -f "$run" ] && ! [ -L "$run" ] \
+           && jq -e --arg c "$check" '.schema == 1 and .check_line == $c' "$run" >/dev/null 2>&1; then r=$((r + 1)); fi
         [ "$n" -ge 10 ] && break
     done < <(find "$target/sessions" -maxdepth 1 -name '*.md' -type f 2>/dev/null \
                 | sed 's|.*/||; s|\.md$||' | awk '{ k = $0; sub(/^[^-]*-/, "", k); print k "\t" $0 }' \
                 | LC_ALL=C sort -r | cut -f2)
-    jq -cn --argjson n "$n" --argjson d "$d" --argjson c "$c" '{sessions: $n, done: $d, check: $c}'
+    jq -cn --argjson n "$n" --argjson d "$d" --argjson c "$c" --argjson r "$r" '{sessions: $n, done: $d, check: $c, ran: $r}'
 }
 
 # _aib_audit_aliases <target>: {topics, groups} — wiki/topics/*.md files and the
@@ -212,7 +217,7 @@ _aib_audit_text() {
           elif .id == "growth_policy" and .state == "info" then ": 사용자가 직접 씀"
           elif .id == "git" and .state == "info" then ": " + (.detail.message // .detail.state)
           elif .id == "aliases" and .state != "ok" then ": 토픽 \(.detail.topics)개, 묶음 0"
-          elif .id == "done_check" then ": 세션 \(.detail.sessions)개 중 Done \(.detail.done) · Check 결과 \(.detail.check)"
+          elif .id == "done_check" then ": 세션 \(.detail.sessions)개 중 Done \(.detail.done) · Check 결과 \(.detail.check) · aib가 돌림 \(.detail.ran // 0)"
           else "" end;
         def todo: .state != "ok" and .state != "info";
         "배럭 점검 — \(.name) (\(.target))",
