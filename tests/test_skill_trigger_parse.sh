@@ -6,6 +6,7 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $1"; exit 1; }
 F="$ROOT/tests/fixtures/skill-trigger"
+export CODEX_HOME="$F/codex-home"   # Codex session records: fixtures only, never ~/.codex
 AIB_EVAL_SOURCE_ONLY=1 . "$ROOT/tests/manual/skill_trigger_eval.sh" || fail "source eval script"
 P="$F/projects"
 _eval_claude_skill "$F/claude-skill.jsonl" learning-mode "$P" || fail "claude Skill tool_use not detected"
@@ -35,4 +36,39 @@ _eval_stub_called "$L" claude-C1 && fail "case with no stub line counted"
 _eval_stub_called "$TMPDIR/no-such-log" claude-R1 && fail "missing log counted"
 [ "$(_eval_judge codex council- "$F/codex-none.jsonl" "$L" codex-X1 | awk '{print $2, $NF}')" = "1 0" ] || fail "stub call not used by the judge"
 [ "$(_eval_judge codex council- "$F/codex-none.jsonl" "$L" codex-X2 | awk '{print $2, $NF}')" = "0 1" ] || fail "judge without a stub call"
+# 1.15 deepen (RFC v1.15 §2.3): the same parsers find another skill by name.
+_eval_claude_skill "$F/claude-deepen.jsonl" deepen "$P" || fail "claude deepen Skill tool_use not detected"
+_eval_claude_skill "$F/claude-deepen.jsonl" learning-mode "$P" && fail "claude deepen record read as learning-mode"
+_eval_claude_skill "$F/claude-skill.jsonl" deepen "$P" && fail "claude learning-mode record read as deepen"
+_eval_codex_skill "$F/codex-deepen.jsonl" deepen || fail "codex deepen SKILL.md read not detected"
+_eval_codex_skill "$F/codex-skill.jsonl" deepen && fail "codex learning-mode record read as deepen"
+# Codex puts an explicitly called skill ($deepen …) into the turn itself and runs no
+# command: its session record (CODEX_HOME/sessions/…/rollout-*-<thread_id>.jsonl) has a
+# <skill> block of that name. The skills list, a plain mention and other threads' records
+# do not count.
+_eval_codex_skill "$F/codex-explicit.jsonl" deepen || fail "codex \$deepen (skill put in the turn) not detected"
+_eval_codex_skill "$F/codex-explicit.jsonl" learning-mode && fail "codex skills list read as a learning-mode call"
+_eval_codex_skill "$F/codex-catalog.jsonl" deepen && fail "codex skills list or a plain mention read as a deepen call"
+_eval_codex_skill "$F/codex-none.jsonl" deepen && fail "another thread's record (fx-explicit) used for thread fx"
+_eval_codex_skill "$F/codex-none.jsonl" learning-mode && fail "another thread's record (fx-other) used for thread fx"
+# judge → "read called sugg deep ok"
+[ "$(_eval_judge claude deep+ "$F/claude-deepen.jsonl")" = "0 0 0 1 1" ] || fail "claude deep+ judge: $(_eval_judge claude deep+ "$F/claude-deepen.jsonl")"
+[ "$(_eval_judge codex cc-first-deep "$F/codex-deepen.jsonl")" = "0 0 0 1 1" ] || fail "codex cc-first-deep judge: $(_eval_judge codex cc-first-deep "$F/codex-deepen.jsonl")"
+[ "$(_eval_judge codex cc-first-deep "$F/codex-explicit.jsonl")" = "0 0 0 1 1" ] || fail "codex cc-first-deep judge on \$deepen: $(_eval_judge codex cc-first-deep "$F/codex-explicit.jsonl")"
+[ "$(_eval_judge codex deep- "$F/codex-deepen.jsonl" | awk '{print $NF}')" = 0 ] || fail "deepen read on a deep- request judged as pass"
+[ "$(_eval_judge claude deep+ "$F/claude-skill.jsonl" | awk '{print $NF}')" = 0 ] || fail "learning-mode on a deep+ request judged as pass"
+[ "$(_eval_judge codex deep- "$F/codex-none.jsonl" | awk '{print $NF}')" = 1 ] || fail "no skill on a deep- request not a pass"
+[ "$(_eval_judge claude deep? "$F/claude-skill.jsonl" | awk '{print $NF}')" = 1 ] || fail "deep? is record-only"
+# The summary: deep+ 4/5 etc., and deepen on any other request is a stray (must be 0).
+out="$(_eval_summary "$F/results-stray.tsv" claude)" && fail "a deepen stray passed the summary: $out"
+echo "$out" | grep -q 'deepen-stray 1/2(>0)' || fail "summary does not count the stray: $out"
+echo "$out" | grep -q 'deep+ 4/4' || fail "summary deep+: $out"
+grep -v $'\tL1\t' "$F/results-stray.tsv" > "$TMPDIR/results-clean.tsv"
+out="$(_eval_summary "$TMPDIR/results-clean.tsv" claude)" || fail "a clean run failed the summary: $out"
+# {d} becomes the client's explicit call, like {x}.
+[ "$(_eval_prompt claude '{d} API p95')" = "/deepen API p95" ] || fail "claude {d}: $(_eval_prompt claude '{d} API p95')"
+[ "$(_eval_prompt codex '{d} API p95')" = '$deepen API p95' ] || fail "codex {d}: $(_eval_prompt codex '{d} API p95')"
+[ "$(_eval_prompt codex '{x} Raft')" = '$learning-mode Raft' ] || fail "codex {x}: $(_eval_prompt codex '{x} Raft')"
+c=$(awk -F'\t' '$2 ~ /^deep/ || $2 == "cc-first-deep"' "$ROOT/tests/manual/skill_trigger_cases.tsv" | wc -l | tr -d ' ')
+[ "$c" -ge 12 ] || fail "skill_trigger_cases.tsv has $c deepen cases, RFC v1.15 §2.3 lists 12"
 echo "PASS: skill trigger eval parsers"

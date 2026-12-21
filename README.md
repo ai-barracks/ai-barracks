@@ -40,7 +40,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🧭 생각은 넓게, 손은 좁게** | [Karpathy](https://x.com/karpathy/status/2015883857489522876) · [andrej-karpathy-skills](https://github.com/forrestchang/andrej-karpathy-skills) | LLM 코딩의 함정을 막는 원칙(가정을 밝히고, 단순하게, 손댈 곳만, 확인할 수 있는 목표로)을 프로젝트 파일 하나가 아니라 배럭에 둔다 — 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽에나 같은 문장으로 가고, 같은 교정이 두 세션에서 오면 규칙 후보가 된다 ([설계 노트](#설계-노트-karpathy-코딩-원칙을-읽고-우리-식으로-바꾼-것)) |
 | **👥 에이전트 팀의 실측** | [Anthropic Institute, 2026](https://www.anthropic.com/institute/scaling-agents) | 에이전트를 늘리면 만들기보다 확인과 조율이 병목이 된다 — 세션끼리 서로 무엇을 하는지 보이게 하고, 끝났다는 주장은 다른 클라이언트가 기록으로 읽어 보며, 언제 따르는지 없는 규칙은 경고한다 ([설계 노트](#설계-노트-scaling-agents-보고서를-읽고-우리-식으로-바꾼-것)) |
 | **🎓 답 대신 질문** | [Ask HN: How do I stop getting dumber](https://news.ycombinator.com/item?id=50906074) · [Jane Street socratic-tutor](https://github.com/janestreet/agent_skills/tree/master/socratic-tutor) | 배우고 싶을 때만 켜지는 기본 스킬 learning-mode — 정답 대신 질문 하나씩, "그냥 알려줘"로 바로 답, 업무 요청에는 끼어들지 않는다 ([설계 노트](#설계-노트-소크라테스식-튜터를-읽고-우리-식으로-바꾼-것)) |
-| **🪜 더 높게, 더 깊게** | [Felix Rieseberg, 2026](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) | 모델에게 요청 너머의 결과까지 맡기고, 판정은 모델 밖의 도구가 한다 — 먼저 템플릿이 옛 배럭과 새 배럭에 실제로 닿게: 배럭마다 쓰지 않는 기능을 점검하고, 새 배럭은 폴더에서 확인 명령을 찾아 세팅한다 ([설계 노트](#설계-노트-rieseberg-글을-읽고-우리-식으로-바꾼-것)) |
+| **🪜 더 높게, 더 깊게** | [Felix Rieseberg, 2026](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) | 모델에게 요청 너머의 결과까지 맡기고, 판정은 모델 밖의 도구가 한다 — 먼저 템플릿이 옛 배럭과 새 배럭에 실제로 닿게: 배럭마다 쓰지 않는 기능을 점검하고, 새 배럭은 폴더에서 확인 명령을 찾아 세팅한다. 확인 명령은 aib가 돌려 종료 코드로 판정하고, 원할 때는 요청을 더 깊은 버전으로 다시 써서 고르게 한다 ([설계 노트](#설계-노트-rieseberg-글을-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
 여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
@@ -188,8 +188,10 @@ your-barrack/
 ├── skills/
 │   ├── council/
 │   │   └── SKILL.md ← frontmatter + 본문 — Agent Skills 표준  [AUTO-GROW]
-│   └── learning-mode/
-│       └── SKILL.md ← 기본 스킬 (v1.11): 학습 요청 때만 질문으로 가르침
+│   ├── learning-mode/
+│   │   └── SKILL.md ← 기본 스킬 (v1.11): 학습 요청 때만 질문으로 가르침
+│   └── deepen/
+│       └── SKILL.md ← 기본 스킬 (v1.15, 실험 E5): 깊이를 요청할 때만 더 깊은 버전을 제안
 ├── .claude/skills/  ← W1 심볼릭 링크 (aib sync가 생성)        [SYSTEM, gitignored]
 └── docs/            ← 프로토콜 상세 가이드        [SYSTEM, on-demand 로딩]
 ```
@@ -512,7 +514,7 @@ Anthropic Institute의 [Evidence from scaling agents at Anthropic](https://www.a
 
 ```bash
 aib barracks audit                     # 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법
-aib barracks audit ~/pipeline --json   # CommandCenter 2.9의 "배럭 점검"이 읽는 결과
+aib barracks audit ~/pipeline --json   # CommandCenter 2.9+의 "템플릿 점검"이 읽는 결과
 aib barracks audit --request           # 빈 곳마다 안을 내 달라는 요청문 — 에이전트에게 그대로 준다
 aib init ~/app --check "npm test"      # 확인 명령을 agent.yaml check:에
 aib init ~/app --dry-run --json        # … detected.check_candidates: 폴더에서 찾은 확인 명령 후보
@@ -537,6 +539,19 @@ aib check run --session <ID> --json    # sessions/.checks/runs/<ID>.json과 같�
 - **알리는 말**: `[AIB CHECK]` 줄이 그 세션의 `aib check run --session <ID>`을 알려 줍니다. `aib verify`는 실행 기록을 근거로 읽고, `aib barracks audit`은 최근 세션 가운데 aib가 Check를 적은 수를 셉니다.
 - **하지 않는 것**: 세션 끝 hook이 확인 명령을 자동으로 돌리지는 않습니다(몇 분 걸리는 시험도 있고, hook은 시간 제한이 짧습니다). 돌리는 것은 에이전트나 사람의 일이고, 그 결과는 aib가 받아 적습니다.
 
+### 깊게: 요청을 더 깊은 버전으로 (v1.15, 실험 E5)
+
+```
+/deepen API 응답 시간 p95 줄이기        # Claude
+$deepen API 응답 시간 p95 줄이기        # Codex
+"로그에서 에러 급증 원인 찾기, 깊게 해줘"  # 말로 해도 켜집니다
+```
+
+- **왜**: 같은 모델이라도 "크래시를 고쳐 줘"와 "크래시 리포트 원본으로 재현하고, 고친 뒤 같은 리포트가 사라지는지 본다"는 결과가 다릅니다. 두 번째 요청을 매번 직접 쓰기는 어려워서, 에이전트가 다시 써서 제안하고 사람이 고릅니다.
+- **하는 일**: 시작 전에 네 질문에 답합니다. 전문가라면 더 할 일, 출발할 원자료와 얻는 곳, 쓸 방법과 도구, 맞았음을 보여 줄 바깥 판정(`aib check run` 포함)입니다. 그다음 다시 쓴 요청과 더 드는 것(시간·접근·데이터)을 보여 주고, **채택 / 일부만 / 원래대로** 가운데 고를 때까지 손대지 않습니다.
+- **켜지지 않을 때**: 평소 작업, 사소한 수정, "깊은 복사"·"deep learning"처럼 낱말만 겹치는 요청에는 켜지지 않습니다. 배우려는 요청은 learning-mode, 되돌리기 어려운 선택은 council이 먼저입니다. 에이전트가 스스로 켜지도 않습니다.
+- **실험 E5**: 세션 Log의 `deepen: 원래 → 다시 쓴 요청 (채택|일부|원래대로)`와 `deepen 효과:` 줄로 셉니다. 30일 안에 다시 쓴 요청이 실제로 만든 것을 바꾼 사례가 한 건도 없으면 걷어 냅니다. 출시 전에 실제 Claude·Codex로 발동 시험(`tests/manual/skill_trigger_eval.sh`)을 돌렸습니다. deepen은 두 클라이언트 모두 깊이 요청 5/5에서 켜졌고, "깊은 복사" 같은 요청 5/5와 학습·council 요청 18개에서는 켜지지 않았습니다. 기준에 못 미친 것은 하나입니다. 헤드리스 Codex(`codex exec`, 승인 `never`)가 "council 돌려서 …"에 `aib council`을 실행하지 않고 명령만 안내했습니다. 1.14 배럭에서도 같아서 1.15 때문은 아닙니다. 숫자는 [CHANGELOG](CHANGELOG.md)에 있습니다.
+
 ### 설계 노트: Rieseberg 글을 읽고 우리 식으로 바꾼 것
 
 Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/)(2026-10-13)는 모델을 더 크게 쓰는 방법을 셋으로 나눕니다. "그다음에 무슨 일이 일어나길 원하나"까지 맡기기(Altitude), 전문가의 도구와 원자료로 파고들되 판정은 모델 밖의 도구에 맡기기(Depth), 여러 분야의 사람이 실제로 하는 일을 끌어오기(Range)입니다. 배럭에 비춰 보니 다섯 가지를 가져올 수 있었습니다. 다만 템플릿에 넣기만 하면 옛 배럭에는 닿지 않습니다. 그래서 닿는 길을 먼저 만들었습니다.
@@ -547,10 +562,10 @@ Felix Rieseberg의 [How to be more ambitious: A tutorial for humans with models]
 | 구체적이고 어려운 목표가 "최선을 다하라"보다 낫다 (Locke·Latham) | SOUL Done Criteria 안내: 숫자·명령·화면처럼 확인할 수 있게 (1.13) |
 | 모델에게 자기 결과를 판정시키지 않는다. 가장 좋은 판정자는 모델이 돌려 바로 결과를 받는 도구다 | 배럭의 확인 명령(`check:`)과 `[AIB CHECK]` (1.13). aib가 직접 돌려 종료 코드로 판정하고 Check에 적는 `aib check run` (1.14) |
 | 역할극이 아니라 그 사람이 하는 조사를 하게 한다 | council 반대론자가 반증할 원자료, 그 자료로 할 검사(결론을 버릴 결과까지), 같은 근거의 다른 가설을 낸다 (1.14) |
-| "더 큰 버전이 아니라 더 깊은 버전"을 요구하는 프롬프트 | 요청할 때만 켜지는 기본 스킬 `deepen` (1.15 예정, 실험) |
-| (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 배럭 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
+| "더 큰 버전이 아니라 더 깊은 버전"을 요구하는 프롬프트 | 요청할 때만 켜지는 기본 스킬 `deepen`: 전문가라면 더 할 일·원자료·도구·바깥 판정을 먼저 답하고, 다시 쓴 요청을 사람이 고른다 (1.15, 실험 E5) |
+| (글에 없음) 템플릿이 바뀌어도 옛 배럭은 모른다 | `aib barracks audit`과 CommandCenter 2.9의 템플릿 점검, 새 배럭의 확인 명령 후보와 Git 초기화 (1.13) |
 
-들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md), [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md).
+들이지 않은 것도 있습니다. "모델이 불가능하다고 하면 풀 수 있다고 말하라"는 정직한 `미실시` 기록과 부딪혀서, 어려운 목표는 바깥 판정자가 있을 때만 씁니다. 구현을 여러 에이전트로 쪼개는 것도 1.12 노트의 결론대로 하지 않습니다. 효과는 처음 맥에서 돌린 배럭별 할 일 수와 한 달 뒤 수를 비교해 잽니다. 설계와 근거: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md), [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md), [docs/rfcs/v1.15-deepen.md](docs/rfcs/v1.15-deepen.md).
 
 ---
 
@@ -619,7 +634,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `SOUL.md` | 에이전트 정체성 (전문성, 성격, 가치관), 목적(Purpose)·완료 기준(Done Criteria) (v1.9) | `aib init --purpose … --done …`으로 채우거나 직접 수정 |
 | `agent.yaml` | 배럭 메타데이터 (이름, 설명, 모델), 실행 전 승인 `approval: risky\|all` (v1.9) | description이 Slack 라우팅 정확도 결정 |
 | `GROWTH.md` | 지식 성장 기준 | 기본값 동작, 도메인 특화 시 토픽 예시 추가 |
-| `skills/<slug>/SKILL.md` | 스킬 정의 (frontmatter: name/description/aib_version/upstream) | 기본 스킬(council·learning-mode)은 `aib sync`가 배포·갱신, 직접 고친 사본은 건너뜀 (v1.11) |
+| `skills/<slug>/SKILL.md` | 스킬 정의 (frontmatter: name/description/aib_version/upstream) | 기본 스킬(council·learning-mode·deepen)은 `aib sync`가 배포·갱신, 직접 고친 사본은 건너뜀 (v1.11) |
 
 ---
 
@@ -681,12 +696,13 @@ aib sync                       # W1+W2 wiring 재생성 (Step 1.5)
 
 `.claude/skills/`는 런타임 산출물이며 기본적으로 gitignore 됩니다 (`templates/.gitignore`).
 
-**기본 스킬 (v1.11)** — 모든 배럭에 두 개가 들어갑니다. 지침의 "새 작업을 받을 때"에 "요청이 Available Skills 표의 설명에 맞으면 그 SKILL.md를 먼저 읽고 따른다" 한 줄이 있어 Claude·Codex 모두 설명문만 보고 고릅니다.
+**기본 스킬 (v1.11, deepen은 v1.15)** — 모든 배럭에 세 개가 들어갑니다. 지침의 "새 작업을 받을 때"에 "요청이 Available Skills 표의 설명에 맞으면 그 SKILL.md를 먼저 읽고 따른다" 한 줄이 있어 Claude·Codex 모두 설명문만 보고 고릅니다.
 
 | 스킬 | 언제 | 직접 부르기 |
 |------|------|------------|
 | `learning-mode` | "가르쳐줘", "이해하고 싶어", "퀴즈 내줘", "teach me"처럼 배우겠다고 할 때만. "X가 뭐야?"·조사·작성 요청에는 안 켜짐 | Claude `/learning-mode <주제>`, Codex `$learning-mode <주제>` |
 | `council` | 되돌리기 어려운 설계·기술 선택에서 실행을 **제안**하고, 동의하거나 "council 돌려줘"라고 하면 `aib council` 실행 | Claude `/council <주제>`, Codex `$council <주제>` |
+| `deepen` (실험 E5) | "깊게 해줘", "더 깊은 버전으로", "전문가처럼 끝까지", "go deeper"처럼 깊이를 요청할 때만. 다시 쓴 요청을 제안하고 고른 뒤 진행. "깊은 복사"·사소한 수정에는 안 켜짐 | Claude `/deepen <요청>`, Codex `$deepen <요청>` |
 
 `aib sync`가 기본 스킬을 갱신하는 규칙:
 
@@ -699,6 +715,7 @@ $ aib skills list
 SLUG                  DESCRIPTION
 --------------------  -------------------------------
 council               되돌리기 어려운 설계·기술 선택이나 중대한 코드 리뷰처럼, 독립된 LLM(Claude·Codex)의 교차 검토가 도움이 ...
+deepen                요청을 더 깊은 버전으로 다시 써서 제안한다. 사용자가 깊이를 명시적으로 요청할 때만 쓴다 — '깊게 해줘', '더 깊은...
 learning-mode         소크라테스식 학습 모드. 사용자가 학습을 명시적으로 요청할 때만 쓴다 — '가르쳐줘', '이해하고 싶어', '퀴즈 내줘'...
 
 $ aib skills doctor
@@ -871,7 +888,7 @@ Hacker News의 [Ask HN: How do I stop getting dumber](https://news.ycombinator.c
 
 CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 
-[**AI Barracks CommandCenter 2**](https://github.com/ai-barracks/ai-barracks-cc) — Swift + [libghostty](https://github.com/ghostty-org/ghostty)로 만든 macOS 네이티브 앱(Apple Silicon, macOS 14+, `aib` 1.6.0 이상). [최신 릴리스](https://github.com/ai-barracks/ai-barracks-cc/releases/latest)
+[**AI Barracks CommandCenter 2**](https://github.com/ai-barracks/ai-barracks-cc) — Swift + [libghostty](https://github.com/ghostty-org/ghostty)로 만든 macOS 네이티브 앱(Apple Silicon, macOS 14+, `aib` 1.6.0 이상 — 새 기능은 아래 목록의 aib 버전부터, 최신 aib 권장). [최신 릴리스](https://github.com/ai-barracks/ai-barracks-cc/releases/latest)
 
 - 🤖 배럭별 에이전트 작업면: Claude Code·Codex를 분할 터미널로 띄우고 에이전트 목록에서 상태·작업을 확인 (앱을 꺼도 세션 유지)
 - 🔔 주의 · 작업 중: 입력을 기다리거나 끝났는데 안 본 세션을 모든 배럭에서 한눈에
@@ -883,7 +900,12 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
 - ⬆️ 앱 안 업데이트(CC 2.2.0+)와 **aib 업데이트 알림**(CC 2.2.1+): 새 aib가 나오면 사이드바 aib 버전 아래 버튼 → 터미널 칸에서 `aib update`
-- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6 — 출시 전, aib 1.10.0): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
+- 🧭 **배럭 만들기·등록·규칙 후보**(CC 2.6, aib 1.10.0+): 첫 실행의 개인 기본값과 설치 상태(`aib defaults`, `aib doctor --json`), 목적·완료 기준·실행 전 승인을 정하고 `aib init --dry-run --json` 미리보기를 본 뒤 만들기, 이미 배럭인 폴더는 `aib barracks add`로 목록에만 등록, Sync 차이 미리보기, Rules의 "규칙 후보"에서 근거를 보고 채택·기각, `approval: all` 배럭의 승인 배지와 권한 건너뛰기 잠금. 앱은 aib의 JSON을 보여 줄 뿐 배럭 파일을 직접 조립하지 않습니다
+- 🎓 **학습 모드 시작**(CC 2.7, aib 1.11+): 주제를 적으면(⌘⇧L, ⌘K, New Agent 막대) 새 칸의 Claude·Codex가 기본 스킬 `learning-mode`로 시작해 정답 대신 질문으로 가르칩니다
+- 🔎 **교차 확인·모델 표시**(CC 2.8, aib 1.12+): History에서 세션을 연 쪽이 아닌 클라이언트가 기록만 읽고 Done 충족을 판정(`aib verify`), 에이전트 목록의 "모델: …" 줄, 계정에 없는 Codex 설정 모델 알림
+- 🩺 **템플릿 점검·새 배럭 세팅**(CC 2.9, aib 1.13+): 배럭 정보 패널의 "템플릿 점검"(`aib barracks audit`)이 옛 배럭이 쓰지 못하는 기능을 보여 주고 빈 곳마다 고치는 화면(Sync·SOUL·agent.yaml·교정 정책·Git)으로 보냄 — 사람이 정할 빈 곳은 에이전트에게 안을 받아 고른 것만 반영. 새 배럭은 폴더에서 찾은 확인 명령 후보와 Git 저장소로 시작하고, 만든 직후 Claude와 빈 곳을 채울 수 있음. Git 저장소가 아닌 배럭에는 "Git 저장소 만들기"
+- ✅ **확인 명령 실행**(CC 2.10, aib 1.14+): History 세션 머리에서 aib가 배럭의 확인 명령을 돌려 종료 코드로 판정(`aib check run`), aib가 적은 Check에는 칩에 "· aib", 에이전트가 다시 쓴 결과는 "자기 신고"로 구분
+- 🪜 **깊게 시작**(CC 2.11, aib 1.15+, 실험 E5): 할 일을 적으면(⌘K, New Agent 막대의 "깊게") 새 칸의 Claude·Codex가 기본 스킬 `deepen`으로 시작해, 손대기 전에 더 깊은 버전의 요청을 제안하고 고른 뒤 진행
 
 **CC가 쓰는 aib 기능**: 에이전트는 `aib start <client>`로 띄우고(CC 2.2.1부터 사용자의 터미널과 같은 PATH로 — 앱이 터미널과 다른 claude를 쓰거나 못 찾던 문제 해결, claude·codex가 없으면 aib 1.6.2가 그 칸에서 설치를 물음), History의 Continue는 CC 2.3.0부터 `aib handoff --json`으로 근거를 보여 준 뒤 `--write`로 만든 인계 파일을 가리키는 프롬프트로 띄우며, 상태(작업 중·입력 대기·완료)는 hook이 쓰는 `sessions/.live/` sidecar로 봅니다. Codex 상태는 Codex hook이 설치되고(`aib init`/`aib sync`가 전역으로 설치, v1.6.2) Codex `/hooks`에서 한 번 신뢰된 뒤에 보입니다. 터미널을 X로 바로 닫으면 aib의 SessionEnd hook(Claude)·래퍼(Codex)가 세션 기록(SESSIONS.md·Status·Ended·봉인)은 닫지만, 에이전트가 하는 Growth Audit은 빠집니다 — 이때는 다음 세션 시작 때 `[AIB VIOLATION]`/"no Wiki Extractions" 안내로 사후 정리를 요청합니다.
 

@@ -26,4 +26,5 @@ docs/growth-protocol.md:system
 docs/wiki-protocol.md:system
 skills/council/SKILL.md:managed
 skills/learning-mode/SKILL.md:managed
+skills/deepen/SKILL.md:managed
 .managed-hashes:runtime

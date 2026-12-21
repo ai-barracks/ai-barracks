@@ -1,0 +1,4 @@
+{"type":"thread.started","thread_id":"fx-catalog"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"깊은 복사는 중첩된 값까지 새로 만드는 복사입니다."}}
+{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":1}}

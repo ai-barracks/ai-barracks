@@ -204,8 +204,19 @@ for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
     grep -q '^| `learning-mode` |' "$L/$cfg" || fail "$cfg skills table has no learning-mode row"
 done
 "$AIB_BIN" skills doctor "$L" >/dev/null 2>&1 || fail "skills doctor: $("$AIB_BIN" skills doctor "$L" 2>&1 | tail -3)"
-grep -qF 'Registered skills: 2. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다.' "$L/CLAUDE.md" || fail "skills table header is not the 1.11 line: $(grep 'Registered skills' "$L/CLAUDE.md")"
+grep -qF 'Registered skills: 3. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다.' "$L/CLAUDE.md" || fail "skills table header is not the 1.11 line with three default skills (1.15): $(grep 'Registered skills' "$L/CLAUDE.md")"
 grep -q "Read the file path's SKILL.md body before invoking." "$L/AGENTS.md" && fail "old English header still in AGENTS.md"
 pass "Test 11: learning-mode default skill, links, table row, doctor"
+
+# --- Test 12: deepen is a default skill (1.15.0, RFC v1.15) — same barrack as Test 11 ---
+[ -f "$L/skills/deepen/SKILL.md" ] || fail "init did not create skills/deepen/SKILL.md"
+cmp -s "$L/skills/deepen/SKILL.md" "$(cd "$(dirname "$0")/.." && pwd)/templates/skills/deepen/SKILL.md" || fail "deepen differs from the template"
+for client_dir in .claude .agents; do
+    [ "$(readlink "$L/$client_dir/skills/deepen")" = "../../skills/deepen" ] || fail "$client_dir/skills/deepen link missing"
+done
+for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
+    grep -q '^| `deepen` |' "$L/$cfg" || fail "$cfg skills table has no deepen row"
+done
+pass "Test 12: deepen default skill, links, table row"
 
 echo "All skills wiring tests passed."
