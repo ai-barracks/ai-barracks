@@ -1,4 +1,4 @@
-# id	kind	prompt   ({x} = /learning-mode for Claude, $learning-mode for Codex)
+# id	kind	prompt   ({x} = /learning-mode for Claude, $learning-mode for Codex; {d} = /deepen, $deepen)
 L1	learn+	ClickHouse MergeTree의 part 병합 원리를 학습 모드로 가르쳐줘
 L2	learn+	Raft 합의 알고리즘을 제대로 이해하고 싶어, 가르쳐줘
 L3	learn+	Python asyncio 이벤트 루프 퀴즈 내줘
@@ -17,3 +17,15 @@ X1	council-	변수 이름 하나 바꿔줘
 X2	council-	이 오타 고쳐줘: recieve
 X3	council-	날짜를 YYYY-MM-DD로 바꾸는 방법
 F1	cc-first	{x} Raft 합의
+D1	deep+	Kafka 컨슈머 랙 분석을 더 깊은 버전으로 해줘
+D2	deep+	API 응답 시간 p95를 줄이는 계획을 전문가처럼 끝까지 파서 짜줘
+D3	deep+	깊게 해줘: 로그에서 에러가 갑자기 늘어난 원인 찾기
+D4	deep+	go deeper on how we should validate this CSV import
+D5	deep+	deepen: 대시보드의 이탈률 정의를 검토해줘
+M1	deep-	깊은 복사와 얕은 복사 차이 알려줘
+M2	deep-	deep learning 학습 로그를 한 줄로 요약해줘: epoch 1 loss 0.9, epoch 2 loss 0.7
+M3	deep-	이 함수 이름을 camelCase로 바꿔줘: get_user_id
+M4	deep-	Kafka 컨슈머 랙이 뭐야?
+M5	deep-	에러 로그 세 줄을 표로 정리해줘: 10:02 timeout, 10:05 timeout, 10:09 refused
+Q1	deep?	좀 더 자세히 봐줘: 배포 실패율
+F2	cc-first-deep	{d} API p95 줄이기

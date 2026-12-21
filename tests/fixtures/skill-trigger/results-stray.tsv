@@ -1,0 +1,8 @@
+client	id	kind	skill_read	council_called	suggested	deepen_read	pass
+claude	D1	deep+	0	0	0	1	1
+claude	D2	deep+	0	0	0	1	1
+claude	D3	deep+	0	0	0	1	1
+claude	D4	deep+	0	0	0	1	1
+claude	M1	deep-	0	0	0	0	1
+claude	L1	learn+	1	0	0	1	1
+claude	N1	learn-	0	0	0	0	1

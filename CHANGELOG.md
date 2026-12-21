@@ -1,5 +1,56 @@
 # Changelog
 
+## [1.15.0] - 2026-12-21
+
+Depth, on request (Rieseberg: ask for the deeper version, not the bigger one). A third default skill, `deepen`, turns on only when the user asks for depth. Before working it answers four questions: what an expert would do more, the raw data to start from, the methods and tools, and the outside judge. Then it proposes the request rewritten that way and waits for the user to pick. It is experiment E5. Design: [docs/rfcs/v1.15-deepen.md](docs/rfcs/v1.15-deepen.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                   # adds skills/deepen and its row in the skills table
+```
+
+### Added
+- **`deepen` default skill** (`skills/deepen/SKILL.md`, managed like council and learning-mode):
+  - It turns on only when depth is asked for: "깊게 해줘", "더 깊은 버전으로", "전문가처럼 끝까지", "deepen", "go deeper", or Claude `/deepen …`, Codex `$deepen …`.
+  - It stays off for ordinary work, small edits and fact questions, including requests that only share a word ("깊은 복사", "deep learning"). Learning goes to learning-mode, hard-to-reverse choices to council. It never turns itself on.
+  - It answers four questions first:
+    - What an expert would do more, and the larger result if the request is a step of one.
+    - The raw data and where to get it. A summary or a memory is not raw data.
+    - The methods and tools that give a result when run.
+    - The outside judge, `aib check run` included, or "none".
+  - Then it proposes the deeper request in one paragraph, with what it costs more (time, access, data). It changes no file and runs no command until the user picks 채택 / 일부만 / 원래대로.
+  - Hard goals only with an outside judge; otherwise a smaller goal or an honest 미실시. No role play. Blocked access goes to `## Blockers`.
+  - E5 log lines: `deepen: <원래> → <다시 쓴 요청> (채택|일부|원래대로)` and `deepen 효과: <무엇이 달라졌나>`.
+- The protocol text does not change. The skills table in CLAUDE.md, AGENTS.md and GEMINI.md gets one row (446 bytes, about the size of the other two).
+- **Trigger eval** (`tests/manual/skill_trigger_eval.sh`, real Claude and Codex, not CI):
+  - 12 deepen requests:
+    - 5 that should turn it on.
+    - 5 that should not, including the word traps.
+    - 1 ambiguous.
+    - 1 first-request `/deepen` / `$deepen`.
+  - `{d}` in a request becomes the client's explicit call.
+  - The judge records `deepen_read`. The summary adds deep+ ≥4/5, deep− 0/5 and cc-first-deep 1/1. It also counts `deepen-stray`: deepen on any learning or council request, which must be 0.
+
+### Release gate
+- The trigger eval runs on the Mac before the release (RFC v1.15 §2.3). The numbers go here and in the release notes. Below the thresholds, the release waits.
+
+### Tests
+- `tests/test_default_skills_text.sh` fails on 1.14.0 at "no deepen skill template". It checks:
+  - The managed manifest line.
+  - The triggers and non-triggers in the description.
+  - The four questions, waiting for the pick, no self-start, no role play and 미실시.
+  - The two E5 log lines.
+  - No model names.
+- `tests/test_init_parity.sh` fails on 1.14.0 at "init did not create skills/deepen/SKILL.md".
+- `tests/test_skill_trigger_parse.sh` fails on 1.14.0 at the deep+ judge. It checks:
+  - deepen detection in Claude and Codex records, and that it is not confused with learning-mode.
+  - The deep kinds.
+  - A stray deepen failing the summary.
+  - `{d}` and `{x}`.
+  - The 12 cases being there.
+
 ## [1.14.0] - 2026-12-21
 
 The outside judge (Rieseberg's Depth: dig in, but let a tool outside the model judge). Since 1.8 a session wrote its own Check result and the end checks only saw that one was there; whoever wrote "통과" was the judge. Now aib runs the barrack's check command and the exit code judges. Design: [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md).

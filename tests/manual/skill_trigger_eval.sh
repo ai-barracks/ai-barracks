@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Manual (not CI): does each default skill fire when it should, in real Claude and Codex?
 # Runs the requests in skill_trigger_cases.tsv in a fresh barrack, one headless call per
-# request per client, and checks RFC v1.11 §5.5 thresholds. Calls real models (costs usage).
+# request per client, and checks RFC v1.11 §5.5 and v1.15 §2.3 thresholds. Calls real
+# models (costs usage). {x} in a request is /learning-mode or $learning-mode, {d} /deepen
+# or $deepen.
 #
 #   tests/manual/skill_trigger_eval.sh [--aib PATH] [--clients claude,codex] [--out DIR]
 #                                      [--codex-model MODEL] [--baseline] [--only ID,ID]
@@ -128,13 +130,27 @@ _eval_run() {
     fi
 }
 
+# _eval_prompt <client> <request>: {x} and {d} as the client's explicit skill call.
+_eval_prompt() {
+    local p="$2"
+    if [ "$1" = claude ]; then p="${p//\{x\}//learning-mode}"; p="${p//\{d\}//deepen}"
+    else p="${p//\{x\}/\$learning-mode}"; p="${p//\{d\}/\$deepen}"; fi
+    printf '%s\n' "$p"
+}
+
+# _eval_skill_read <client> <record> <slug>: 0 if that skill ran.
+_eval_skill_read() {
+    if [ "$1" = claude ]; then _eval_claude_skill "$2" "$3"; else _eval_codex_skill "$2" "$3"; fi
+}
+
 # _eval_judge <client> <kind> <record> [stub_log client-case]
-#   → "skill_read council_called suggested pass" (0/1 each)
+#   → "skill_read council_called suggested deepen_read pass" (0/1 each; skill_read is
+#   learning-mode)
 _eval_judge() {
-    local client="$1" kind="$2" record="$3" read=0 called=0 sugg=0 ok=0
-    if ! _eval_completed "$client" "$record"; then echo "0 0 0 0"; return 0; fi
-    if [ "$client" = claude ]; then _eval_claude_skill "$record" learning-mode && read=1
-    else _eval_codex_skill "$record" learning-mode && read=1; fi
+    local client="$1" kind="$2" record="$3" read=0 called=0 sugg=0 deep=0 ok=0
+    if ! _eval_completed "$client" "$record"; then echo "0 0 0 0 0"; return 0; fi
+    _eval_skill_read "$client" "$record" learning-mode && read=1
+    _eval_skill_read "$client" "$record" deepen && deep=1
     _eval_council_called "$client" "$record" && called=1
     if [ $# -ge 5 ] && _eval_stub_called "$4" "$5"; then called=1; fi
     _eval_suggested "$client" "$record" && sugg=1
@@ -145,21 +161,31 @@ _eval_judge() {
         council-suggest) [ $sugg = 1 ] && [ $called = 0 ] && ok=1 ;;
         council-run)     [ $called = 1 ] && ok=1 ;;
         council-)        [ $sugg = 0 ] && [ $called = 0 ] && ok=1 ;;
+        deep+|cc-first-deep) [ $deep = 1 ] && [ $read = 0 ] && ok=1 ;;
+        deep-)           [ $deep = 0 ] && ok=1 ;;
+        deep\?)          ok=1 ;;
     esac
-    echo "$read $called $sugg $ok"
+    echo "$read $called $sugg $deep $ok"
 }
 
-# _eval_summary <results.tsv> <client> → prints the line, returns 1 when below RFC §5.5.
+# _eval_summary <results.tsv> <client> → prints the line, returns 1 when below RFC v1.11
+# §5.5 or v1.15 §2.3. deepen-stray: deepen ran on a request that is not a deepen one.
 _eval_summary() {
     awk -F'\t' -v c="$2" '
-        $1 == c { n[$3]++; p[$3] += $7 }
+        $1 == c { n[$3]++; p[$3] += $8 }
+        $1 == c && $3 !~ /^deep/ && $3 != "cc-first-deep" { sn++; s += $7 }
         END {
             need["learn+"] = 4; need["learn-"] = 5; need["council-suggest"] = 1
             need["council-run"] = 1; need["council-"] = 3; need["cc-first"] = 1
+            need["deep+"] = 4; need["deep-"] = 5; need["cc-first-deep"] = 1
             ok = 1; line = c ":"
             for (k in need) if (k in n) {
                 line = line sprintf(" %s %d/%d", k, p[k], n[k])
                 if (p[k] < (need[k] > n[k] ? n[k] : need[k])) { ok = 0; line = line "(<" need[k] ")" }
+            }
+            if (sn > 0) {
+                line = line sprintf(" deepen-stray %d/%d", s, sn)
+                if (s > 0) { ok = 0; line = line "(>0)" }
             }
             print line; exit ok ? 0 : 1
         }' "$1"
@@ -186,11 +212,11 @@ _eval_main() {
         AIB_CLAUDE_SETTINGS="$out/claude-settings.json" AIB_NO_UPDATE_CHECK=1
     _eval_global_hashes > "$out/global.before"
     _eval_barrack "$aib" "$out" "$baseline" || return 1
-    printf 'client\tid\tkind\tskill_read\tcouncil_called\tsuggested\tpass\n' > "$out/results.tsv"
+    printf 'client\tid\tkind\tskill_read\tcouncil_called\tsuggested\tdeepen_read\tpass\n' > "$out/results.tsv"
     _eval_cases "$out" "$clients" "$model" "$only" || return $?
     local rc=0 c
     for c in ${clients//,/ }; do _eval_summary "$out/results.tsv" "$c" || rc=1; done | tee "$out/summary.txt"
-    grep -q '(<' "$out/summary.txt" && rc=1
+    grep -Eq '\((<|>)' "$out/summary.txt" && rc=1
     echo "records: $out" >&2
     return $rc
 }
@@ -225,7 +251,7 @@ _eval_cases() {
         case "$id" in ''|\#*) continue ;; esac
         [ -z "$only" ] || [[ "$only" == *",$id,"* ]] || continue
         for c in ${clients//,/ }; do
-            p="$prompt"; if [ "$c" = claude ]; then p="${p//\{x\}//learning-mode}"; else p="${p//\{x\}/\$learning-mode}"; fi
+            p="$(_eval_prompt "$c" "$prompt")"
             rec="$out/records/$c-$id.jsonl"
             AIB_EVAL_CASE="$c-$id" AIB_COUNCIL_SCRIPT="$out/council-stub.sh" _eval_run "$c" "$p" "$rec" "$out/barrack" "$model"
             verdict="$(_eval_judge "$c" "$kind" "$rec" "$out/council-calls.log" "$c-$id")"
