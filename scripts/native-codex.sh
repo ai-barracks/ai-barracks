@@ -124,7 +124,7 @@ cmd_hook_native_codex() (
             # sessions nobody checked, then their violations and the last blockers.
             # 1.9.0: plus the approval policy line (agent.yaml `approval`).
             context="$(printf '[AIB SESSION] Your session file: %s/%s\nUpdate Task, Log, Decisions and Blockers during meaningful work. Do not use shared sessions/.active for identity.\n' "$(pwd -P)" "$ctx"
-                       _aib_policy_line . 2>/dev/null || true
+                       _aib_policy_line . "$sid" 2>/dev/null || true
                        _aib_catchup_checks "$sid" 2>/dev/null || true
                        _aib_remediation_report "$sid" 2>/dev/null || true
                        _aib_repeat_report 2>/dev/null || true

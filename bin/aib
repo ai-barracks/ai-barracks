@@ -10,6 +10,7 @@
 #   hook continue <session_id>               Continue a session from another CLI
 #   barracks [list|remove|route|refresh]     Manage registered barracks
 #   barracks audit [path] [--json|--request]  What the templates offer that this barrack does not use (1.13)
+#   check run [--session ID] [-- cmd]        Run the check command; aib writes the result to Check (1.14)
 #   status                                   Show active sessions and wiki stats
 #   sync [--dry-run] [path]                  Sync templates + protocol to barrack
 #   council [-r N] [-m MODE] [--gemini] "topic"  Run multi-LLM debate council
@@ -17,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.13.0"
+AIB_VERSION="1.14.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -100,6 +101,13 @@ if [ -f "$_AIB_VERIFY_SH" ]; then
     source "$_AIB_VERIFY_SH"
 else
     cmd_verify() { echo "verify unavailable: ${_AIB_VERIFY_SH} missing (reinstall aib)" >&2; return 1; }
+fi
+# The check command run by aib, its result written to the session's Check (aib 1.14.0).
+_AIB_CHECK_RUN_SH="$(dirname "$TEMPLATE_DIR")/scripts/check-run.sh"
+if [ -f "$_AIB_CHECK_RUN_SH" ]; then
+    source "$_AIB_CHECK_RUN_SH"
+else
+    cmd_check_run() { echo "check run unavailable: ${_AIB_CHECK_RUN_SH} missing (reinstall aib)" >&2; return 2; }
 fi
 # Making and adding barracks (aib 1.9.0): defaults, init options and previews,
 # sync preview, barracks add, doctor --json. Plain `aib init` works without it.
@@ -1693,7 +1701,7 @@ cmd_hook_start() {
     echo ""
     _aib_growth_lines .
     echo ""
-    _aib_policy_line .
+    _aib_policy_line . "$session_id"
     echo ""
     # 1.9.0: the [AIB FILES] block ("customize SOUL.md …") left this context. It told
     # the agent to edit SOUL.md, which the agent only reads; it is guidance for the
@@ -1946,7 +1954,7 @@ _aib_growth_lines() {
     echo "  - Before ending: audit for missed extractions (no bare '없음' — classify why)"
 }
 
-# _aib_policy_line [dir]: the [AIB POLICY] line from agent.yaml `approval`, and
+# _aib_policy_line [dir] [session-id]: the [AIB POLICY] line from agent.yaml `approval`, and
 # (1.13) an [AIB CHECK] line when agent.yaml `check` names a command.
 _aib_policy_line() {
     case "$(_aib_approval_policy "${1:-.}")" in
@@ -1955,7 +1963,8 @@ _aib_policy_line() {
     esac
     local check
     check="$(_aib_check_value "${1:-.}")"
-    [ -z "$check" ] || echo "[AIB CHECK] 이 배럭의 확인 명령: ${check} (agent.yaml check) — 끝낼 때 이 명령을 돌린 결과를 Check에 적는다. 돌리지 못했으면 미실시와 사유를 적는다."
+    # 1.14: aib runs it and writes the result to Check (the exit code judges, not the agent).
+    [ -z "$check" ] || echo "[AIB CHECK] 이 배럭의 확인 명령: ${check} (agent.yaml check) — 끝낼 때 \`aib check run --session ${2:-<세션 ID>}\`으로 돌리면 aib가 종료 코드로 판정해 Check에 적는다. 돌리지 못하면 미실시와 사유를 적는다."
 }
 
 # _aib_check_value [dir]: agent.yaml `check`, unquoted ("" when absent or empty). A
@@ -3480,6 +3489,13 @@ case "${1:-}" in
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
     verify)  shift; cmd_verify "$@" ;;
+    check)
+        shift
+        case "${1:-}" in
+            run) shift; cmd_check_run "$@" ;;
+            *)   log_err "Usage: aib check run [--session ID] [--timeout SEC] [--json] [-- <command>]"; exit 2 ;;
+        esac
+        ;;
     rules)
         shift
         case "${1:-}" in
@@ -3528,6 +3544,7 @@ case "${1:-}" in
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
         echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
+        echo "  check run [--session ID] [-- <cmd>]  Run agent.yaml check (or <cmd>); aib writes the result to the session's Check"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"
         echo "  rules adopt <id> [--text T]    Add a candidate to RULES.md Learned (after rules check + budget)"

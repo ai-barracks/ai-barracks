@@ -1,5 +1,55 @@
 # Changelog
 
+## [1.14.0] - 2026-12-21
+
+The outside judge (Rieseberg's Depth: dig in, but let a tool outside the model judge). Since 1.8 a session wrote its own Check result and the end checks only saw that one was there; whoever wrote "통과" was the judge. Now aib runs the barrack's check command and the exit code judges. Design: [docs/rfcs/v1.14-outside-check.md](docs/rfcs/v1.14-outside-check.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                   # the council skill's mode table
+```
+
+- No new keys. Barracks with `check:` set (1.13) get the new `[AIB CHECK]` sentence at the next session start.
+- CommandCenter 2.10 shows which Check results aib wrote and runs the check from History; it needs this aib.
+- Hooks are unchanged (Codex: nothing to trust again).
+
+### Added
+- **`aib check run [--session ID] [--timeout SEC] [--json] [-- <command>]`**:
+  - Runs agent.yaml `check` (or the command after `--`) in the barrack with `bash -c`. Input is empty; output is kept as its last 40 lines and 4,000 characters, without ANSI codes.
+  - The timeout is 600 s (`AIB_CHECK_TIMEOUT`). Past it, the whole process group gets TERM, then KILL.
+  - Exit 0 is pass, anything else is fail, and a timeout is fail. `aib check run` itself exits 0, 1, or 2 (could not run).
+  - With a session (`--session`, or the `aib start` wrapper's own), the run is kept in `sessions/.checks/runs/<ID>.json`.
+  - For an active session, aib also rewrites the header's Check line: `` `npm test` — aib check run, exit 0, 12초 → 통과``. The result after "→" is what the end checks and CommandCenter already read.
+  - An ended (sealed) session file is never changed; only the record is written. The record's `check_line` says what aib wrote, so a line the agent later rewrote no longer counts as aib's.
+- **`[AIB CHECK]`** names the session's own `aib check run --session <ID>` (Claude and Codex). The preview shows `<세션 ID>`.
+- **`aib verify`** gives the checker the run (command, result, exit code, time, the last 1,000 characters of output) and tells it that a run outweighs the agent's own Check.
+- **`aib barracks audit`**: `done_check` counts how many of the recent sessions have a Check line that aib wrote (`ran`).
+
+### Changed
+- **council `adversarial`**: the devil's advocate gets a method instead of an attitude. It names:
+  - the leading conclusion;
+  - the raw data that would show it wrong, and where to get it;
+  - the check to run on that data, and which result drops the conclusion;
+  - another hypothesis that explains the same evidence, and the observation that tells the two apart.
+  The council skill's mode table and `--help` say the same. The old skill text is in `templates/.managed-hashes`, so `aib sync` updates unmodified copies.
+
+### Tests
+- `tests/test_check_run.sh` (fails on 1.13.0 at "no command should exit 2"):
+  - Exit codes, and words after `--` keeping their quoting.
+  - The agent.yaml command.
+  - A timeout that ends the process group.
+  - The output tail.
+  - An active session's Check line and record, and the wrapper session.
+  - An ended session left as sealed.
+  - A header without one Check line.
+  - A symlinked records folder.
+  - `[AIB CHECK]` for Claude, Codex and the preview.
+  - The audit's `ran`, and verify's prompt.
+- `tests/test_council_method.sh` (fails on 1.13.0 at the leading conclusion): the adversarial prompt asks for raw data, the check and the result that drops the conclusion, and another hypothesis. The skill and `--help` agree.
+- `tests/test_barrack_audit.sh`: `done_check` has `ran`.
+
 ## [1.13.0] - 2026-12-20
 
 Templates that reach old and new barracks. `aib sync` fits a barrack's files to the templates, but it cannot fill what a person writes (SOUL Purpose, Done Criteria), switch the user's GROWTH policy or fix old rules — so a barrack made two versions ago kept running without half of what aib now offers, and nothing said so. `aib barracks audit` lists those gaps with the way to fix each, `aib init` looks at the folder for a check command and makes the folder a git repository, and two lines from Felix Rieseberg's [How to be more ambitious](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) go into the templates. Design: [docs/rfcs/v1.13-template-reach.md](docs/rfcs/v1.13-template-reach.md).

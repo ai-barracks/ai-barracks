@@ -155,7 +155,7 @@ mk codex-20261202-100000-aaaa0002 completed "작업 2" "화면 확인" "(pending
 mk claude-20261203-100000-aaaa0003 completed "(pending)" "(pending)" "(pending)"
 mk claude-20261204-100000-aaaa0004 active "작업 4" "x" "y → 통과"
 "$AIB" barracks audit "$TMP/plain" --json > "$TMP/dc.json" 2>/dev/null || fail "audit sessions"
-jq -e '.items[] | select(.id == "done_check") | .state == "info" and .detail == {sessions: 2, done: 2, check: 1}' "$TMP/dc.json" >/dev/null \
+jq -e '.items[] | select(.id == "done_check") | .state == "info" and .detail == {sessions: 2, done: 2, check: 1, ran: 0}' "$TMP/dc.json" >/dev/null \
     || fail "done_check: $(jq -c '.items[] | select(.id == "done_check")' "$TMP/dc.json")"
 pass "done_check: ended sessions with a Task, how many wrote Done and a Check result"
 

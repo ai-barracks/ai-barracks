@@ -45,7 +45,7 @@ aib council -m pipeline -o sessions/<세션ID>.council-<주제>.md "ClickHouse �
 | Mode | 동작 | When |
 |------|------|------|
 | `debate` (default) | Claude+Codex 병렬 → 교차 리뷰 → 합의 (`--gemini` 시 3자 토론) | 일반 결정 |
-| `adversarial` | 매 라운드 반대론자 1명 지정·순환 | 그룹 사고 회피 필요 |
+| `adversarial` | 매 라운드 반대론자 1명 순환 — 반증할 원자료·검사·다른 가설을 낸다 | 그룹 사고 회피 필요 |
 | `pipeline` | Claude(plan/impl) → Codex(review), `--gemini` 시 Gemini(plan) | 역할 분담 명확한 작업 |
 
 ## Outputs
