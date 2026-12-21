@@ -32,6 +32,7 @@ aib sync                                   # adds skills/deepen and its row in t
     - 1 first-request `/deepen` / `$deepen`.
   - `{d}` in a request becomes the client's explicit call.
   - The judge records `deepen_read`. The summary adds deep+ ≥4/5, deep− 0/5 and cc-first-deep 1/1. It also counts `deepen-stray`: deepen on any learning or council request, which must be 0.
+  - Codex explicit calls (`$deepen …`, `$learning-mode …`): Codex can put the SKILL.md into the turn itself and run no command, so the exec record shows no read. The judge now also looks in that thread's Codex session record (`~/.codex/sessions/…/rollout-*-<thread_id>.jsonl`) for a `<skill>` block of that name. The skills list and other threads do not count. Found on the first Mac run: F2 answered in the deepen format and was judged 0.
 
 ### Release gate
 - The trigger eval runs on the Mac before the release (RFC v1.15 §2.3). The numbers go here and in the release notes. Below the thresholds, the release waits.
@@ -54,6 +55,7 @@ aib sync                                   # adds skills/deepen and its row in t
   - A stray deepen failing the summary.
   - `{d}` and `{x}`.
   - The 12 cases being there.
+  - A Codex `$deepen` call found in the thread's session record: the first version of this branch fails at "codex $deepen (skill put in the turn) not detected". The test sets `CODEX_HOME` to fixtures, so it never reads `~/.codex`.
 
 ## [1.14.0] - 2026-12-21
 

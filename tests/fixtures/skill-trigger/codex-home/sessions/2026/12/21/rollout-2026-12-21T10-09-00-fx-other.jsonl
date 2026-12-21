@@ -1,0 +1,2 @@
+{"timestamp":"2026-12-21T10:09:00.000Z","type":"session_meta","payload":{"id":"fx-other","cwd":"/tmp/probe"}}
+{"timestamp":"2026-12-21T10:09:00.001Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<skill>\n<name>learning-mode</name>\n<path>/tmp/probe/.agents/skills/learning-mode/SKILL.md</path>\n</skill>"}]}}

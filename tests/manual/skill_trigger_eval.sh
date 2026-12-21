@@ -43,18 +43,39 @@ for path in glob.glob(os.path.join(projects, "*", f"{sid}.jsonl")) if sid else [
 sys.exit(1)' "$1" "$2" "$projects"
 }
 
-# _eval_codex_skill <exec.jsonl> <slug>: 0 if a command read <slug>/SKILL.md.
+# _eval_codex_skill <exec.jsonl> <slug> [sessions_dir]: 0 if the skill ran — a command read
+# <slug>/SKILL.md, or Codex put the skill into the turn itself. An explicit `$<slug>` call
+# does that and runs no command; the thread's session record (sessions_dir/…/
+# rollout-*-<thread_id>.jsonl) then holds a "<skill>" block with "<name><slug></name>".
 _eval_codex_skill() {
+    local sessions="${3:-${CODEX_HOME:-$HOME/.codex}/sessions}"
     _eval_json '
-import sys, json
-stream, slug = sys.argv[1:3]
+import sys, json, glob, os, re
+stream, slug, sessions = sys.argv[1:4]
+tid = None
 for line in open(stream, encoding="utf-8", errors="replace"):
     try: e = json.loads(line)
     except ValueError: continue
+    if e.get("type") == "thread.started": tid = e.get("thread_id")
     it = e.get("item", {})
     if e.get("type") == "item.completed" and it.get("type") == "command_execution" and f"{slug}/SKILL.md" in it.get("command", ""):
         sys.exit(0)
-sys.exit(1)' "$1" "$2"
+if not tid or not re.fullmatch(r"[A-Za-z0-9-]+", tid): sys.exit(1)
+def texts(x):
+    if isinstance(x, str): yield x
+    elif isinstance(x, dict):
+        for v in x.values(): yield from texts(v)
+    elif isinstance(x, list):
+        for v in x: yield from texts(v)
+name = f"<name>{slug}</name>"
+for path in glob.glob(os.path.join(sessions, "**", "rollout-*.jsonl"), recursive=True):
+    base = os.path.basename(path)
+    if not (base.endswith(f"-{tid}.jsonl") or f"-{tid}_" in base): continue
+    for line in open(path, encoding="utf-8", errors="replace"):
+        try: e = json.loads(line)
+        except ValueError: continue
+        if any(t.lstrip().startswith("<skill>") and name in t for t in texts(e)): sys.exit(0)
+sys.exit(1)' "$1" "$2" "$sessions"
 }
 
 # _eval_council_called <claude|codex> <record>: 0 if the agent ran `aib council`.
