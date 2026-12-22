@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.17.0] - Unreleased
+
+A session is not a piece of work: one spans several sessions, and one session holds several. `aib items` reads single lines instead, so that what waits for you, what changed and what is unconfirmed can be seen in one place. It is the base of aibtw, a second app, and experiment E6: off until you turn it on. Design: [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md).
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib defaults set items on                  # this Mac, every barrack, from the next session
+```
+
+No `aib sync` needed: no template changed.
+
+### Added
+- **`aib items [--days N] [--json]`**, and `--all --json` for every registered barrack. It reads marks at the start of Log, Decisions and Blockers lines: `[ask]`, `[answer @ID]`, `[result]`, `[gap]`, `[stop]`.
+  - Lines are joined only by `@ID`, which aib works out from the line. A wrong ID is reported and joins nothing.
+  - Every value says who said it: the agent, a check aib ran, a hook, or another model. There is no "approved": an `[answer]` is the agent's report of one.
+  - It reads only. The marks are plain text, so CommandCenter shows them as they are.
+- **`aib defaults set items on|off`** (`AIB_ITEMS=on|off` for one process). When on, SessionStart tells Claude and Codex how to mark lines and names the questions with no answer on record.
+
 ## [1.16.1] - 2026-12-23
 
 Fixes only. The first one matters when you continue a session.
