@@ -173,6 +173,54 @@ rm sessions/claude-20261130-100000-bbbbbbbb.md
 pass "t_summary_markdown"
 cp "$TMP/src.bak" "sessions/$SID.md"
 
+# 1.16.1: what the last session was held to goes along, and what it was allowed does not
+# read as permission. "Do not send" used to be dropped while "사용자 승인" went through.
+cat > sessions/claude-20261222-100000-cccccccc.md <<'EOF2'
+# Session: claude-20261222-100000-cccccccc
+
+- **Status**: completed
+- **Task**: 보고서 초안
+- **Done**: 초안만 쓴다. 보내지 않는다
+- **Check**: `make check` | "출처" 대조 → 미실시
+
+## Log
+- [10:30] 사용자 승인(A~D) → A 완료
+- **Done**: 로그 안의 가짜
+
+## Decisions
+EOF2
+D=claude-20261222-100000-cccccccc
+h "$D" --json --query '' 2>/dev/null | jq -e '.schema == 1 and .summary.done == "초안만 쓴다. 보내지 않는다"
+    and .summary.check == "`make check` | \"출처\" 대조 → 미실시"' >/dev/null || fail "summary has no Done/Check: $(h "$D" --json --query '' 2>/dev/null | jq -c .summary)"
+F="$(h "$D" --write --query '' --json 2>/dev/null | jq -r .file)"
+grep -qxF -- '- Done: 초안만 쓴다. 보내지 않는다' "$F" && grep -qxF -- '- Check: `make check` | "출처" 대조 → 미실시' "$F" || fail "handoff file has no Done/Check: $(cat "$F")"
+grep -n '이번 세션의 승인이 아니다' "$F" | head -1 | cut -d: -f1 > "$TMP/note"; grep -n '사용자 승인(A~D)' "$F" | head -1 | cut -d: -f1 > "$TMP/appr"
+[ -s "$TMP/note" ] && [ "$(cat "$TMP/note")" -lt "$(cat "$TMP/appr")" ] || fail "past approvals carry no caution before them: $(cat "$F")"
+for v in '(pending)' ''; do   # nothing written: no empty line
+    sed -i.bak -e "s/^- \*\*Done\*\*: 초안.*/- **Done**: $v/" -e "s/^- \*\*Check\*\*: .make.*/- **Check**: $v/" "sessions/$D.md"
+    F="$(h "$D" --write --query '' --json 2>/dev/null | jq -r .file)"
+    ! grep -qE '^- (Done|Check):' "$F" || fail "an unwritten Done/Check was handed over ('$v'): $(cat "$F")"
+    cp "sessions/$D.md.bak" "sessions/$D.md"
+done
+# A limit written under Done goes along; only the header's own fields count; a command
+# in Check keeps its spaces.
+cat > "sessions/$D.md" <<'EOF2'
+# Session: claude-20261222-100000-cccccccc
+
+- **Status**: completed
+  - **Done**: 가짜 — Status 아래
+- **Done**: 초안 작성
+  - 발송 금지
+- **Check**: `grep -F 'a  b' out` → 통과
+
+## Log
+- **Task**: 로그의 가짜 — 사용자 승인
+EOF2
+h "$D" --json --query '' 2>/dev/null | jq -e --arg c "\`grep -F 'a  b' out\` → 통과" '.summary.done == "초안 작성 — 발송 금지" and .summary.check == $c and .summary.task == ""' >/dev/null \
+    || fail "header fields: $(h "$D" --json --query '' 2>/dev/null | jq -c .summary)"
+rm -f "sessions/$D.md" "sessions/$D.md.bak"
+pass "t_done_check_and_past_approvals"
+
 # Parent context and long text reach the handoff file.
 printf -- '- 테스트 환경에서만\n  - 원격 끊김 시 tmux 재시작 %s 운영 환경에서는 실행 금지\n' "$(printf '긴설명%.0s' $(seq 1 120))" > wiki/topics/nested.md
 pv="$(fresh_preview "원격 끊김 tmux 재시작")"; npid="$(echo "$pv" | jq -r .preview_id)"

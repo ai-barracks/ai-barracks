@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.16.1] - 2026-12-23
+
+Fixes only. The first one matters when you continue a session.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+No `aib sync` needed: no template changed.
+
+### Fixed
+- **`aib handoff` dropped the limits and kept the permissions.** The file for the next agent left out the session's Done and Check, so "draft only, do not send" was lost, while a Log line such as "사용자 승인(A~D)" went through as it was.
+  - The summary now has Done and Check (`summary.done` and `summary.check` in `--json`; empty when nothing was written).
+  - A line above the old records says that an approval in them is not an approval for this session.
+- **`aib update --help` could update aib.** Every argument was ignored, so `--help` checked GitHub and asked to update. It now prints the usage, and an unknown option is an error. `aib start --help` prints its usage too.
+- **`aib council` called every result a "최종 합의안"**, and its report put the threshold (85) in the row named Consensus. The output and the report now say whether the last score met the threshold, missed it, could not be read or was not asked for.
+- **`aib verify` did not say which check run it had read.** Its record now has `run` (time, command, result), so a newer run shows that the answer is an older one. CommandCenter 2.12.1 uses it.
+
 ## [1.16.0] - 2026-12-22
 
 Parallel work, for one session. `aib start <client> --parallel` asks the agent it starts to split independent work across subagents. CommandCenter 2.12 has a checkbox for it. Also a fix: Codex sessions that share a background server no longer write into each other's session file.

@@ -21,6 +21,20 @@ out="$(AIB_LATEST_VERSION="$current" AIB_UPDATE_CMD="touch '$TMP/ran'" "$AIB" up
 echo "$out" | grep -q "latest" || fail "up to date not reported: $out"
 [ ! -e "$TMP/ran" ] || fail "updated while up to date"
 
+# --help and an unknown option never start an update (1.16.1: both did).
+for a in --help -h; do
+    out="$(printf 'y\n' | AIB_ASSUME_TTY=1 AIB_LATEST_VERSION="$newer" AIB_INSTALL_KIND=brew AIB_UPDATE_CMD="touch '$TMP/ran'" "$AIB" update "$a" 2>&1)" || fail "update $a failed: $out"
+    echo "$out" | grep -q "Usage: aib update" || fail "update $a shows no usage: $out"
+    [ ! -e "$TMP/ran" ] || fail "update $a updated aib"
+done
+for a in --dry-run "" "--help x"; do   # shellcheck disable=SC2086
+    if [ -z "$a" ]; then set -- "" --help; else set -- $a; fi
+    if printf 'y\n' | AIB_ASSUME_TTY=1 AIB_LATEST_VERSION="$newer" AIB_INSTALL_KIND=brew AIB_UPDATE_CMD="touch '$TMP/ran'" "$AIB" update "$@" >/dev/null 2>&1; then fail "aib update $* was accepted"; fi
+done
+[ ! -e "$TMP/ran" ] || fail "an unknown option updated aib"
+out="$("$AIB" start --help 2>&1)" || fail "start --help failed: $out"
+echo "$out" | grep -q "Usage: aib start" || fail "start --help shows no usage: $out"
+
 # 2. GitHub unreachable: says so, fails.
 if AIB_LATEST_VERSION="" AIB_LATEST_URL="http://127.0.0.1:9/none" "$AIB" update >/dev/null 2>&1; then fail "unreachable GitHub reported as success"; fi
 

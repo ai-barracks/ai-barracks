@@ -1364,6 +1364,17 @@ $(collect_previous_opinions "$r")
     echo "$final_file"
 }
 
+# council_outcome: did they agree? The last score against the threshold. The synthesis is
+# written either way, so it is not by itself an agreement.
+council_outcome() {
+    local score="" reason=""
+    if [[ $CONSENSUS_THRESHOLD -le 0 ]] || [[ "$MODE" == "pipeline" ]]; then echo "합의도 평가 안 함"; return 0; fi
+    IFS=$'\t' read -r score reason < <(jq -r '.consensus_history[-1] // empty | "\(.score)\t\(.reason)"' "${SESSION_DIR}/manifest.json" 2>/dev/null) || true
+    if [[ ! "$score" =~ ^[0-9]+$ ]] || [[ "$reason" == "parse error" ]] || [[ "$reason" == "scoring unavailable" ]]; then echo "합의도 확인 불가 — 점수를 읽지 못했습니다"
+    elif [[ $score -ge $CONSENSUS_THRESHOLD ]]; then echo "합의 기준 충족 — 마지막 합의도 ${score}, 기준 ${CONSENSUS_THRESHOLD}"
+    else echo "합의 미달 — 마지막 합의도 ${score}, 기준 ${CONSENSUS_THRESHOLD}. 남은 이견을 함께 보세요"; fi
+}
+
 build_structured_report() {
     local final_file="$1"
     local report_file="${SESSION_DIR}/report.md"
@@ -1377,7 +1388,8 @@ build_structured_report() {
         echo "| Mode | ${MODE} |"
         echo "| Rounds | ${ROUNDS} |"
         echo "| Agents | $($USE_CLAUDE && echo 'Claude ')$($USE_GEMINI && echo 'Gemini ')$($USE_CODEX && echo 'Codex') |"
-        echo "| Consensus | ${CONSENSUS_THRESHOLD} |"
+        echo "| Consensus threshold | ${CONSENSUS_THRESHOLD} |"
+        echo "| Outcome | $(council_outcome) |"
         echo "| Started | $(jq -r '.started_at // "N/A"' "${SESSION_DIR}/manifest.json") |"
         echo "| Completed | $(jq -r '.completed_at // "N/A"' "${SESSION_DIR}/manifest.json") |"
 
@@ -1526,9 +1538,11 @@ main() {
         echo ""
         echo -e "${BOLD}"
         echo "╔══════════════════════════════════════════╗"
-        echo "║            최종 합의안                    ║"
+        echo "║            토론 종합                      ║"
         echo "╚══════════════════════════════════════════╝"
         echo -e "${NC}"
+        echo "$(council_outcome)"
+        echo ""
         cat "$final_file"
 
         # 구조화된 리포트 생성

@@ -128,6 +128,35 @@ grep -q '… (잘림)' "$TMP/codex.args" || fail "G: a cut section says so, in r
 [ "$(grep -o '</record>' "$TMP/codex.args" | wc -l | tr -d ' ')" = 1 ] || fail "G: only the prompt's own </record> may appear: $(grep -c '</record>' "$TMP/codex.args")"
 python3 -c 'import sys; open(sys.argv[1], encoding="utf-8").read()' "$TMP/codex.args" 2>/dev/null || fail "G: the prompt must stay valid UTF-8"
 
+# H) 1.16.1: the answer names the check run it was given, so a later run can be told apart
+H=claude-20261216-090000-aaaa
+export FAKE_ANSWER='{"verdict":"met","summary":"ok","gaps":[]}'
+"$AIB" verify "$H" >/dev/null 2>&1 || fail "H: verify"
+jq -e 'has("run") and .run == null' "sessions/.checks/$H.json" >/dev/null || fail "H: no run yet, but: $(jq -c .run "sessions/.checks/$H.json")"
+"$AIB" check run --session "$H" -- true >/dev/null 2>&1 || fail "H: check run"
+"$AIB" verify "$H" >/dev/null 2>&1 || fail "H: verify after a run"
+jq -e --slurpfile r "sessions/.checks/runs/$H.json" '.run == ($r[0] | {at, command, result, exit, seconds})' "sessions/.checks/$H.json" >/dev/null \
+    || fail "H: the run it read: $(jq -c .run "sessions/.checks/$H.json")"
+
+# …the same run it showed the checker, even when another run ends meanwhile; and none
+# through a linked folder.
+cat > "$TMP/bin/jq" <<EOF
+#!/bin/bash
+# After the first read of the run record, another run replaces it.
+$(command -v jq) "\$@"; rc=\$?
+case "\$*" in *checks/runs/$H.json*) [ -e "$TMP/swapped" ] || { touch "$TMP/swapped"; $(command -v jq) -c '.command="other" | .at="2099-01-01T00:00"' "sessions/.checks/runs/$H.json" > "$TMP/n" && cp "$TMP/n" "sessions/.checks/runs/$H.json"; } ;; esac
+exit \$rc
+EOF
+chmod +x "$TMP/bin/jq"
+"$AIB" verify "$H" >/dev/null 2>&1 || fail "H: verify while a run ends"
+rm "$TMP/bin/jq"; hash -r
+ran="$(jq -r .run.command "sessions/.checks/$H.json")"
+grep -qF "Check 실행 기록(aib가 돌림): \`$ran\`" "$TMP/codex.args" || fail "H: recorded '$ran', but showed: $(grep -o 'Check 실행 기록.*' "$TMP/codex.args")"
+mv sessions/.checks/runs "$TMP/runs-elsewhere"; ln -s "$TMP/runs-elsewhere" sessions/.checks/runs
+"$AIB" verify "$H" >/dev/null 2>&1 || fail "H: verify with a linked runs folder"
+jq -e '.run == null' "sessions/.checks/$H.json" >/dev/null && ! grep -qF 'Check 실행 기록(aib가 돌림): `' "$TMP/codex.args" || fail "H: read a run through a linked folder"
+rm sessions/.checks/runs
+
 # F) a symlinked sessions/.checks would write outside the barrack -> refused, nothing written there
 mkdir -p "$TMP/outside"; rm -rf sessions/.checks; ln -s "$TMP/outside" sessions/.checks
 export FAKE_ANSWER='{"verdict":"met","summary":"ok","gaps":[]}'

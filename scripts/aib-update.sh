@@ -44,6 +44,12 @@ _aib_update_command() {
 
 cmd_update() {
     local latest how answer
+    if [ $# -gt 0 ]; then
+        case "$#:$1" in
+            1:-h|1:--help) echo "Usage: aib update   Is a newer aib out? With Homebrew, asks and updates it."; return 0 ;;
+            *) log_err "aib update takes no options (got: $*)"; exit 1 ;;
+        esac
+    fi
     latest="$(_aib_latest_version)"
     if [ -z "$latest" ]; then log_err "Could not reach GitHub to check the latest aib"; exit 1; fi
     if ! _aib_version_lt "$AIB_VERSION" "$latest"; then
