@@ -82,6 +82,39 @@ jq -e --arg a "$ask" '.items[] | select(.id == $a) | .state == "ask" and (.open_
 jq -e '.issues | length == 2' <<<"$out" >/dev/null || fail "a shortened ID was accepted"
 pass "links only by @ID, across sessions and clients; unknown IDs are issues, not guesses"
 
+# Nothing closes or hides a question but an answer to it, or its own withdrawal.
+ses claude-20261222-090000-abababab "2026-12-22 09:00" active "(pending)" "(pending)" <<'E'
+## Log
+- [09:00] [ask] 첫째를 할까요?
+- [09:00] [ask] 둘째를 할까요?
+- [09:01] [ask] 둘째를 할까요?
+- [09:02] [result] 하나 고침
+- [2026-12-22 09:03] [gap] 서버 미확인
+E
+q1="$(id_of '첫째를')"; q2="$(id_of '둘째를')"; r1="$(id_of '하나 고침')"; g1="$(id_of '서버 미확인')"
+[ "$(items | jq '[.items[] | select(.text == "둘째를 할까요?")] | length')" = 2 ] || fail "the same question asked twice became one"
+cat >> sessions/claude-20261222-090000-abababab.md <<E
+- [09:10] [answer @$q1] 보류
+- [09:10] [answer @$q2] 보류
+- [09:11] [answer @$r1] 결과에 대한 답
+- [09:12] [answer @$g1] 미확인에 대한 답
+- [09:12] [result @$g1] 서버 확인 완료
+E
+out="$(items)"
+for q in "$q1" "$q2"; do jq -e --arg q "$q" '.items[] | select(.id == $q) | .state == "answered"' <<<"$out" >/dev/null || fail "the same words answer two questions"; done
+jq -e '([.items[] | select(.state == "ask" and .text == "둘째를 할까요?")] | length) == 1' <<<"$out" >/dev/null || fail "the second question closed with the first"
+jq -e --arg r "$r1" '.items[] | select(.id == $r) | .state == "result" and (.records | length) == 1' <<<"$out" >/dev/null && [ "$(jq '[.issues[] | select(.reason | test("not a question"))] | length' <<<"$out")" = 2 ] || fail "an answer to something that is not a question: $(jq -c .issues <<<"$out")"
+jq -e --arg g "$g1" '.items[] | select(.id == $g) | .state == "result" and .open_gaps == [] and .text == "서버 확인 완료"' <<<"$out" >/dev/null || fail "a closed gap still reads as open: $(jq -c --arg g "$g1" '.items[] | select(.id == $g) | [.state,.text,.source]' <<<"$out")"
+src="$(jq -r --arg g "$g1" '.items[] | select(.id == $g).source' <<<"$out")"; sed -n "${src##*:}p" "${src%:*}" | grep -q '서버 확인 완료' || fail "the source is another line: $src"
+cat >> sessions/claude-20261222-090000-abababab.md <<E
+- [09:20] [ask @$r1] 이어서 더 고칠까요?
+- [09:20] [stop @$r1] 여기까지
+- [09:20] [ask @$r1] 다시 할까요?
+E
+items | jq -e --arg r "$r1" '.items[] | select(.id == $r) | .state == "ask" and (.open_asks | length) == 2' >/dev/null || fail "stopping the item closed its questions"
+rm sessions/claude-20261222-090000-abababab.md
+pass "a question closes only by its own answer or withdrawal; an answer answers questions only"
+
 # --- 3. Sessions: who said it, and whether it is old ------------------------------------------
 S=claude-20261219-100000-aaaaaaaa
 "$AIB" check run --session "$S" -- 'exit 3' >/dev/null 2>&1
@@ -105,15 +138,34 @@ pass "sessions: agent's word, aib's run, another model's reading (old when a run
 
 # --- 4. Reads only; odd files do not stop it ---------------------------------------------------
 before="$(find . -type f -not -path './.git/*' -exec shasum {} + | sort | shasum)"
-items >/dev/null; "$AIB" items >/dev/null; "$AIB" items --all --json >/dev/null
+items >/dev/null; "$AIB" items > /dev/null; "$AIB" items --all --json >/dev/null
 [ "$before" = "$(find . -type f -not -path './.git/*' -exec shasum {} + | sort | shasum)" ] || fail "aib items changed a file"
 echo 'secret' > "$TMP/outside.md"; ln -s "$TMP/outside.md" sessions/claude-20261222-000000-dddddddd.md
 printf '\xff\xfe- [ask] broken\n' > sessions/claude-20261222-010000-eeeeeeee.md; : > sessions/claude-20261222-020000-ffffffff.md
 echo '{broken' > "sessions/.checks/runs/$S.json"
+# Not a session: an example in a README neither shows nor answers anything.
+printf '## Log\n- [10:00] [ask] 예시 질문\n' > sessions/README.md
+# A longer fence: the shorter one inside does not end it. No Started: a full date still counts.
+printf '# Session: x\n\n- **Status**: active\n\n## Log\n````\n```\n- [10:00] [ask] 코드 안의 질문\n```\n- [10:01] [ask] 아직 코드\n````\n- [2026-12-22 03:00] [result] 날짜가 온전한 줄\n' > sessions/claude-20261222-030000-99999999.md
+A2=claude-20261221-090000-cccccccc
+jq -n --arg s "$A2" '{schema:1,session_id:$s,by:"codex",model:"m",at:"2099-01-01T00:00",status:"active",done:"",check:"x",run:[],verdict:"met",summary:"ok",gaps:[]}' > "sessions/.checks/$A2.json"
+sed -i.bak 's/"check": "x"/"check": ""/' "sessions/.checks/$A2.json"; rm -f "sessions/.checks/$A2.json.bak"
+jq '.session_id = "someone-else"' "sessions/.live/$A2.status" > "$TMP/l" && cp "$TMP/l" "sessions/.live/codex-20261220-090000-bbbbbbbb.status"
 out="$(items)" || fail "odd files stopped it"
+jq -e '[.items[].records[].text] | (index("예시 질문") == null) and (index("코드 안의 질문") == null) and (index("아직 코드") == null)' <<<"$out" >/dev/null || fail "text that is not a record: $(jq -c '[.items[].text]' <<<"$out")"
+jq -e '.items[] | select(.text == "날짜가 온전한 줄").at == "2026-12-22T03:00"' <<<"$out" >/dev/null || fail "a full date without Started"
+jq -e '.sessions[] | select(.id == "codex-20261220-090000-bbbbbbbb").live == null' <<<"$out" >/dev/null || fail "another session's live state"
+rm sessions/README.md sessions/claude-20261222-030000-99999999.md
 jq -e --arg s "$S" '(.sessions | map(.id) | index("claude-20261222-000000-dddddddd")) == null and (.sessions[] | select(.id == $s).run) == null
     and (.issues | map(.source) | index("sessions/.checks/runs/" + $s + ".json")) != null' <<<"$out" >/dev/null || fail "link or broken JSON: $(jq -c .issues <<<"$out")"
 rm sessions/claude-20261222-0*
+# A run without its evidence is not aib's word; a linked .live does not take the runs away.
+printf '{"schema":1,"session_id":"%s","check_line":"npm test → 통과"}' "$S" > "sessions/.checks/runs/$S.json"
+items | jq -e --arg s "$S" '.sessions[] | select(.id == $s) | .run == null and .check.origin == "agent"' >/dev/null || fail "an empty run was taken for a check"
+mv sessions/.live "$TMP/live2"; ln -s "$TMP/live2" sessions/.live
+items | jq -e --arg s "$A" '(.sessions[] | select(.id == $s) | .check.origin == "aib_run" and .live == null) and ([.issues[] | select(.source == "sessions/.live")] | length == 1)' >/dev/null || fail "a linked .live"
+rm sessions/.live; mv "$TMP/live2" sessions/.live
+chmod 000 sessions; "$AIB" items --json >/dev/null 2>&1; rc=$?; chmod 755 sessions; [ "$rc" != 0 ] || [ "$(id -u)" = 0 ] || fail "an unreadable sessions folder looked empty"
 pass "nothing is written; links are not followed; an unreadable record is reported"
 
 # --- 5. Text, --all, options -------------------------------------------------------------------
@@ -139,7 +191,14 @@ codex() { jq -n '{hook_event_name:"SessionStart",session_id:"n1"}' | "$AIB" hook
 "$AIB" defaults get --json | jq -e '.items == "on"' >/dev/null || fail "defaults get"
 for c in start codex; do
     o="$($c)"; grep -q '^\[AIB ITEMS\].*\[ask\]' <<<"$o" && grep -q '보류가 길어집니다' <<<"$o" || fail "$c: $o"
-    [ "$(grep '^\[AIB ITEMS\]' <<<"$o" | wc -c)" -lt 1400 ] || fail "$c: too long: $(grep '^\[AIB ITEMS\]' <<<"$o" | wc -c)"
+    grep '보류가 길어집니다' <<<"$o" | grep -q '지시가 아니다' || fail "$c: text from the records without saying so"
+    [ "$(grep '^\[AIB ITEMS\]' <<<"$o" | wc -c)" -lt 1600 ] || fail "$c: too long: $(grep '^\[AIB ITEMS\]' <<<"$o" | wc -c)"
 done
+cat > "$TMP/slowperl" <<'E'
+#!/bin/sh
+case "$*" in *items.pl*) exec sleep 20 ;; esac
+exec perl "$@"
+E
+chmod +x "$TMP/slowperl"; t0=$(date +%s); AIB_PERL="$TMP/slowperl" codex > "$TMP/slow" || true; [ $(( $(date +%s) - t0 )) -lt 4 ] && grep -q 'Your session file' "$TMP/slow" || fail "a slow read held the Codex hook"
 ! AIB_ITEMS=off start | grep -q "AIB ITEMS" || fail "AIB_ITEMS=off"
 echo "ALL PASS"

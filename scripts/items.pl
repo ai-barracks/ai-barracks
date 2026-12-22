@@ -17,13 +17,16 @@ my $SECTIONS  = qr/^(?:Log|Decisions|Blockers)\b/;
 my $STAMP     = qr/\[(?:(?:(\d{4})-)?(\d\d)-(\d\d) )?(\d\d):(\d\d)\]/;
 my $MARK      = qr/\[(ask|answer|result|gap|stop)(?:\s+@([0-9a-z]+))?\]/i;
 my $MAX_BYTES = 4 * 1024 * 1024;
+# A session's record, not a README or a council report beside it.
+my $SESSION   = qr{(?:^|/)[a-z]+-(?:native-[0-9a-f]{64}|\d{8}-\d{4,6}(?:-[0-9A-Za-z]+)?)\.md$};
+my %ANSWERS   = (ask => qr/^(?:answer|stop)$/, gap => qr/^(?:result|stop)$/);   # what closes a question, a gap
 my $BACKWARDS = 6 * 3600;   # an earlier clock time than this much before the last one: the next day
 my @ISSUES;
 
 sub issue { push @ISSUES, { source => $_[0], reason => $_[1] }; return }
 sub short_id { return substr(sha1_hex(encode('UTF-8', join("\n", @_))), 0, 7) }
 sub iso { return defined $_[0] ? strftime('%Y-%m-%dT%H:%M', localtime $_[0]) : undef }
-sub regular { return -f $_[0] && !-l $_[0] }
+sub regular { return !-l $_[0] && -f _ }
 
 sub epoch {
     my ($y, $m, $d, $h, $min) = @_;
@@ -45,24 +48,27 @@ sub header {
     return \%f;
 }
 
-# When a line says it was written. A bare [HH:MM] takes the running date of its section;
-# a clock that goes back a long way has passed midnight.
+# When a line says it was written. A bare [HH:MM] takes the running date of its section
+# (else the heading's, else the session's); a clock that goes back a long way has passed
+# midnight. Without any date, unknown.
 sub stamp {
     my ($text, $run, $start) = @_;
     return undef unless $$text =~ s/^$STAMP\s*//;
     my ($y, $m, $d, $h, $min) = ($1, $2, $3, $4, $5);
-    my $base = $$run // $start // return undef;
-    my @b = localtime $base;
+    my $base = $$run // $start;
     my $t;
-    if (defined $m) {
-        $y //= $b[5] + 1900;
-        $t = epoch($y, $m, $d, $h, $min) // return undef;
-        $t = epoch($y + 1, $m, $d, $h, $min) if !defined $1 && $t < ($start // $t) - 180 * 86400;
+    if (defined $y) { $t = epoch($y, $m, $d, $h, $min) }
+    elsif (!defined $base) { return undef }
+    elsif (defined $m) {
+        my $year = (localtime $base)[5] + 1900;
+        $t = epoch($year, $m, $d, $h, $min);
+        $t = epoch($year + 1, $m, $d, $h, $min) if defined $t && $t < $base - 180 * 86400;
     } else {
-        $t = epoch($b[5] + 1900, $b[4] + 1, $b[3], $h, $min) // return undef;
-        if ($t < $base - $BACKWARDS) { my @n = localtime($t + 26 * 3600); $t = epoch($n[5] + 1900, $n[4] + 1, $n[3], $h, $min) }
+        my @b = localtime $base;
+        $t = epoch($b[5] + 1900, $b[4] + 1, $b[3], $h, $min);
+        if (defined $t && $t < $base - $BACKWARDS) { my @n = localtime($t + 26 * 3600); $t = epoch($n[5] + 1900, $n[4] + 1, $n[3], $h, $min) }
     }
-    $$run = $t;
+    $$run = $t if defined $t;
     return $t;
 }
 
@@ -75,17 +81,21 @@ sub read_session {
     my @bullets = parse_bullets([split /\r?\n/, $text, -1], 'other');
     my $head = header(\@bullets);
     my $start = ($head->{Started} // '') =~ /(\d{4})-(\d\d)-(\d\d)(?: (\d\d):(\d\d))?/ ? epoch($1, $2, $3, $4 // 0, $5 // 0) : undef;
-    my (%run, %kids, @records, $last);
+    my (%run, %kids, %times, @records, $last);
     for my $b (@bullets) {
         if ($b->{parent}) { my $t = $b->{text}; $t =~ s/\s+/ /g; push @{ $kids{ $b->{parent} } }, $t; next }
         next unless $b->{h2} =~ $SECTIONS;
         my $line = $b->{text}; $line =~ s/\s+/ /g; $line =~ s/ $//;
-        my $at = stamp(\$line, \$run{ $b->{h2} }, $start);
+        my $day = $b->{h2date} =~ /(\d{4})-(\d\d)-(\d\d)/ ? epoch($1, $2, $3, 0, 0) : $start;
+        my $at = stamp(\$line, \$run{ $b->{h2} }, $day);
         $last = { text => $line, at => iso($at) } if $b->{h2} =~ /^Log\b/ && $line ne '';
         next unless $line =~ s/^$MARK\s*//;
         my ($kind, $ref) = (lc $1, defined $2 ? lc $2 : undef);
         next if $line eq '';
-        push @records, { id => short_id($sid, $kind, norm_text($line)), kind => $kind, text => $line, at => $at, session => $sid,
+        # The same words again are another line: the second question is not the first.
+        my @key = ($sid, $kind, $ref // '', norm_text($line));
+        my $nth = $times{ join "\n", @key }++;
+        push @records, { id => short_id(@key, $nth || ()), kind => $kind, text => $line, at => $at, session => $sid,
                          source => "$path:$b->{line}", ref => $ref, bullet => $b, start => $start // 0, line => $b->{line} };
     }
     $_->{details} = $kids{ delete $_->{bullet} } // [] for @records;
@@ -98,13 +108,18 @@ sub when { return $_[0]{at} // $_[0]{start} }
 sub by_time { return when($a) <=> when($b) || $a->{session} cmp $b->{session} || $a->{line} <=> $b->{line} }
 
 sub link_records {
-    my %by;
-    my @all = grep { my $r = $_; !$by{ $r->{id} } && ($by{ $r->{id} } = $r) } @_;   # the same line twice is one record
+    my (%by, @all);
+    for my $r (@_) {
+        if ($by{ $r->{id} }) { issue($r->{source}, "its ID \@$r->{id} is taken by $by{ $r->{id} }{source}; not shown"); next }
+        $by{ $r->{id} } = $r;
+        push @all, $r;
+    }
     for my $r (@all) {
         next unless defined $r->{ref};
         my $to = $by{ $r->{ref} };
-        if (!$to || $to == $r) { issue($r->{source}, "no record \@$r->{ref}"); next }
-        $r->{to} = $to;
+        if (!$to || $to == $r) { issue($r->{source}, "no record \@$r->{ref}") }
+        elsif ($r->{kind} eq 'answer' && $to->{kind} ne 'ask') { issue($r->{source}, "\@$r->{ref} is not a question") }
+        else { $r->{to} = $to }
     }
     my %tree;
     for my $r (@all) {
@@ -116,17 +131,16 @@ sub link_records {
     return map { [$by{$_}, sort by_time @{ $tree{$_} }] } keys %tree;
 }
 
+# A question stays open until its own answer or withdrawal; stopping the item it belongs
+# to, or asking again, closes nothing. What the item says now is its newest line that is
+# neither a question nor a gap.
 sub item {
     my ($root, @records) = @_;
-    my %closed;
-    for my $r (@records) { $closed{ $r->{to}{id} } = 1 if $r->{to} && $r->{kind} =~ ($r->{to}{kind} eq 'ask' ? qr/^(?:answer|stop|ask)$/ : qr/^(?:answer|stop|result)$/) }
-    my ($stopped) = reverse grep { $_->{kind} eq 'stop' && ($_ == $root || ($_->{to} && $_->{to} == $root)) } @records;
-    my $open = sub { my ($kind) = @_; return [map { $_->{id} } grep { $_->{kind} eq $kind && !$closed{ $_->{id} } && !($stopped && when($_) <= when($stopped)) } @records] };
-    my ($asks, $gaps) = ($open->('ask'), $open->('gap'));
+    my %closed = map { $_->{to}{id} => 1 } grep { my $to = $_->{to}; $to && $ANSWERS{ $to->{kind} } && $_->{kind} =~ $ANSWERS{ $to->{kind} } } @records;
+    my ($asks, $gaps) = map { my $kind = $_; [map { $_->{id} } grep { $_->{kind} eq $kind && !$closed{ $_->{id} } } @records] } qw(ask gap);
     my ($main) = reverse grep { $_->{kind} ne 'gap' && $_->{kind} ne 'ask' } @records;
-    my $state = @$asks ? 'ask' : !$main ? ($root->{kind} eq 'gap' && !@$gaps ? 'result' : 'gap')
-              : { answer => 'answered', result => 'result', stop => 'stopped' }->{ $main->{kind} };
-    my $shown = @$asks ? (grep { $_->{id} eq $asks->[-1] } @records)[0] : $root;
+    my $state = @$asks ? 'ask' : !$main ? 'gap' : { answer => 'answered', result => 'result', stop => 'stopped' }->{ $main->{kind} };
+    my ($shown) = @$asks ? grep({ $_->{id} eq $asks->[-1] } @records) : ($main // $root);
     return { id => $root->{id}, state => $state, text => $shown->{text}, details => $shown->{details}, origin => 'agent',
              at => iso($records[-1]{at}), session => $shown->{session}, source => $shown->{source}, open_asks => $asks, open_gaps => $gaps,
              revision => short_id(map { $_->{id} } @records), sort_at => when($records[-1]),
@@ -134,8 +148,15 @@ sub item {
 }
 
 # --- Sessions: who said what -------------------------------------------------------------
+my %LINKED;   # folders that are links: reported once, not read through
+
 sub side_json {
     my ($path) = @_;
+    for (my $dir = dirname($path); $dir ne 'sessions' && $dir ne '.'; $dir = dirname($dir)) {
+        next unless -l $dir;
+        issue($dir, 'a link; not read') unless $LINKED{$dir}++;
+        return undef;
+    }
     return undef unless regular($path) && -s $path <= 256 * 1024;
     my $v = eval { JSON::PP->new->utf8->decode(do { open my $fh, '<:raw', $path or die; local $/; <$fh> }) };
     if (ref $v ne 'HASH') { issue($path, 'not readable as JSON'); return undef }
@@ -145,6 +166,13 @@ sub side_json {
 sub same { return ($_[0] // '') eq ($_[1] // '') }
 sub same_run { my ($a, $b) = @_; return !grep { !same($a->{$_}, $b->{$_}) } qw(at command result exit seconds) }
 
+# A check aib ran: all of what happened, or it is not taken for one.
+sub is_run {
+    my ($r, $sid) = @_;
+    return same($r->{schema}, 1) && same($r->{session_id}, $sid) && !ref $r->{command} && ($r->{command} // '') ne '' && ($r->{at} // '') =~ /^\d{4}-/
+        && ($r->{result} // '') =~ /^(?:pass|fail|timeout)$/ && ($r->{seconds} // '') =~ /^\d+(?:\.\d+)?$/ && ($r->{exit} // 0) =~ /^\d+$/;
+}
+
 sub cross {
     my ($s, $run) = @_;
     my $c = side_json("sessions/.checks/$s->{id}.json") or return undef;
@@ -152,7 +180,7 @@ sub cross {
     my $h = $s->{head};
     my $stale = !same($c->{done}, $h->{Done}) || !same($c->{check}, $h->{Check}) || (same($c->{status}, 'active') && !same($h->{Status}, 'active'));
     if ($run && !$stale) {
-        $stale = !exists $c->{run} ? ($run->{at} // '') ge ($c->{at} // '') : !$c->{run} || !same_run($c->{run}, $run);   # before 1.16.1: by time
+        $stale = !exists $c->{run} ? ($run->{at} // '') ge ($c->{at} // '') : ref $c->{run} ne 'HASH' || !same_run($c->{run}, $run);   # before 1.16.1: by time
     }
     return { origin => 'reviewer', by => $c->{by}, at => $c->{at}, verdict => $c->{verdict}, summary => $c->{summary}, stale => $stale ? JSON::PP::true : JSON::PP::false };
 }
@@ -170,7 +198,7 @@ sub live_states {
     my %live;
     for my $sid (@_) {
         my $l = side_json("sessions/.live/$sid.status") or next;
-        $live{$sid} = $l if ($l->{state} // '') =~ /^[a-z_]+$/ && ($l->{pid} // '') =~ /^\d+$/;
+        $live{$sid} = $l if same($l->{session_id}, $sid) && ($l->{state} // '') =~ /^[a-z_]+$/ && ($l->{pid} // '') =~ /^[1-9]\d*$/ && ($l->{ts} // '') =~ /^\d+$/;
     }
     my %started;
     my $pids = join(',', map { $_->{pid} } values %live);
@@ -184,7 +212,7 @@ sub session {
     my ($s, $live) = @_;
     my $h = $s->{head};
     my $run = side_json("sessions/.checks/runs/$s->{id}.json");
-    $run = undef if $run && !(same($run->{schema}, 1) && same($run->{session_id}, $s->{id}));
+    $run = undef if $run && !is_run($run, $s->{id});
     return { id => $s->{id}, source => $s->{path}, client => $h->{Client}, started => $h->{Started}, ended => $h->{Ended}, status => $h->{Status},
              task => $h->{Task}, done => $h->{Done}, continues => $h->{Continues}, last => $s->{last}, revision => $s->{revision}, changed => iso($s->{mtime}),
              check => check_field($h->{Check}, $run), cross => cross($s, $run), live => $live,
@@ -194,17 +222,18 @@ sub session {
 sub main_items {
     my ($days, @paths) = @_;
     my $cutoff = time - $days * 86400;
-    my @sessions = grep { defined } map { read_session($_) } grep { regular($_) } @paths;
+    my @sessions = grep { defined } map { read_session($_) } grep { $_ =~ $SESSION && regular($_) } @paths;
     my @items = sort { $b->{sort_at} <=> $a->{sort_at} || $a->{id} cmp $b->{id} } map { item(@$_) } link_records(sort by_time map { @{ $_->{records} } } @sessions);
     @items = grep { $_->{sort_at} >= $cutoff || @{ $_->{open_asks} } } @items;   # an open question does not age out
     delete $_->{sort_at} for @items;
     my @recent = sort { $b->{mtime} <=> $a->{mtime} || $a->{id} cmp $b->{id} } grep { $_->{mtime} >= $cutoff } @sessions;
-    my $linked = !-l 'sessions/.checks' && !-l 'sessions/.live' && !-l 'sessions/.checks/runs';
-    issue('sessions', 'a linked .checks or .live folder was not read') unless $linked;
-    my $live = $linked ? live_states(map { $_->{id} } @recent) : {};
-    no warnings 'redefine';
-    local *side_json = sub { return undef } unless $linked;
-    my $out = { schema => 1, as_of => iso(time), items => \@items, sessions => [map { session($_, $live->{ $_->{id} }) } @recent], issues => \@ISSUES };
+    my $live = live_states(map { $_->{id} } @recent);
+    my @known;
+    for my $s (@recent) {   # one odd record does not take the others with it
+        my $known = eval { session($s, $live->{ $s->{id} }) };
+        if ($known) { push @known, $known } else { issue($s->{path}, 'its check or live record could not be read') }
+    }
+    my $out = { schema => 1, as_of => iso(time), items => \@items, sessions => \@known, issues => \@ISSUES };
     print JSON::PP->new->utf8->canonical(1)->encode($out), "\n";
     return 0;
 }
