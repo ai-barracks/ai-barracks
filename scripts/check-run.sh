@@ -68,6 +68,9 @@ _check_set_header() {
 cmd_check_run() {
     local sid="${AIB_WRAPPER_SESSION_ID:-}" tout="${AIB_CHECK_TIMEOUT:-600}" json=false cmd="" source="agent.yaml"
     local file="" status="" scratch out mark rc=0 t0 t1 secs result tail line="" written=null rec tmp label q a
+    # Under a shared Codex server the variable may name another session (1.16.0): ask by the
+    # Codex session. Only then: other clients inherit CODEX_SESSION_ID from a Codex shell.
+    if [[ "$sid" == codex-* ]] && [ -n "${CODEX_SESSION_ID:-}" ]; then sid="$(_aib_codex_shell_sid)" || sid=""; fi
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help)

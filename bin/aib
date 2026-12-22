@@ -2507,6 +2507,8 @@ cmd_start() {
 
         # 4. Seal LAST, after every aib write above.
         _aib_seal_write "$session_id" || true
+        # After the seal: without its note, an open file would pass for an older aib's.
+        _aib_codex_launch_forget "$session_id"
 
         log_info "Session unregistered: ${session_id}"
     }
@@ -2518,6 +2520,8 @@ cmd_start() {
     # Per-process identity wins over the shared legacy marker in concurrent sessions.
     export MAP_SESSION_ID="$session_id"
     export AIB_WRAPPER_SESSION_ID="$session_id" AIB_WRAPPER_ROOT="$(pwd -P)"
+    # A shared Codex server does not pass those on: hooks find this start by its note.
+    [ "$client" != codex ] || _aib_codex_launch_note "$session_id" || log_warn "No launch note: Codex may record this session in a separate file"
 
     # Launch CLI with script capture (Gemini/Codex)
     if [ -n "$skip_flags" ]; then
