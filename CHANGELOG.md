@@ -2,7 +2,7 @@
 
 ## [1.16.0] - Unreleased
 
-Parallel work, for one session. `aib start --parallel` asks the agent it starts to split independent work across subagents. CommandCenter 2.12 has a checkbox for it.
+Parallel work, for one session. `aib start <client> --parallel` asks the agent it starts to split independent work across subagents. CommandCenter 2.12 has a checkbox for it.
 
 ### Upgrade
 
@@ -17,7 +17,7 @@ No `aib sync` needed: no template changed.
   - Claude: `--append-system-prompt`. Codex: `-c developer_instructions=…`. Both were checked on the Mac to survive `/compact` (Claude Code 2.1.354, codex-cli 0.179.0).
   - It asks for parallel research, implementation and review where the work is independent. Work on the same file, or that needs an earlier result, is not split. The main agent keeps the session file. `approval` and `--skip-permissions` work as before.
   - It is a request, not enforcement, and it uses more of the plan's limit. How many more subagents it leads to was not measured.
-  - A Codex `config.toml` that already sets `developer_instructions` keeps it: aib warns and leaves `--parallel` out. Gemini has no such option: a warning, and it starts as usual.
+  - A Codex `config.toml` (yours, or a project one up to the repository root) that already sets `developer_instructions` keeps it: aib warns and leaves `--parallel` out. aib looks for the key as text, so one in an unused profile counts too. Gemini has no such option: a warning, and it starts as usual.
 - It is not a SessionStart line like `[AIB POLICY]`: Codex's shared background server runs hooks with the environment of the session that started that server, so a per-session value would reach the wrong session or none.
 
 ## [1.15.0] - 2026-12-21

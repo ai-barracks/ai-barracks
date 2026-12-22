@@ -2301,10 +2301,20 @@ cmd_hook_continue() {
 # No quotes or backslashes: Codex gets it as one TOML string.
 _AIB_PARALLEL_TEXT="[AIB PARALLEL] 사용자가 이 세션에서 병렬 작업을 요청했다 (aib start --parallel) — 나눌 수 있는 조사·구현·검토는 따로 묻지 않고 최대한 서브에이전트로 동시에 진행한다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않는다. 세션 파일 기록은 본 에이전트가 모아서 한다. 실행 전 승인은 [AIB POLICY]를 그대로 따른다."
 
-# _aib_codex_has_instructions: the user's config.toml sets developer_instructions,
-# which the launch option would replace for the session.
+# _aib_codex_has_instructions: a config.toml Codex may read (the user's, or a project
+# one from this folder up to the repository root) sets developer_instructions, which the
+# launch option would replace for the session. Not a TOML parser: any uncommented
+# `developer_instructions =` counts (quoted, dotted, in a profile or inline table), so a
+# doubtful file costs the parallel request, never the user's own instructions.
 _aib_codex_has_instructions() {
-    grep -qsE '^[[:space:]]*developer_instructions[[:space:]]*=' "${CODEX_HOME:-$HOME/.codex}/config.toml" .codex/config.toml
+    local dir files=("${CODEX_HOME:-$HOME/.codex}/config.toml")
+    dir="$(pwd -P)"
+    while :; do
+        files+=("$dir/.codex/config.toml")
+        [ ! -e "$dir/.git" ] && [ "$dir" != / ] || break
+        dir="$(dirname "$dir")"
+    done
+    grep -qsE "^[^#]*developer_instructions[\"']?[[:space:]]*=" "${files[@]}"
 }
 
 # _aib_parallel_args <client>: sets _AIB_PARALLEL_ARGS (empty when it cannot apply).

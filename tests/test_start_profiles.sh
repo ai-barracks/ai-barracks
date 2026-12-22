@@ -41,7 +41,8 @@ mkdir -p "$TMP/par" "$TMP/codex-home" && cd "$TMP/par"
 printf 'name: par\n' > agent.yaml
 export CODEX_HOME="$TMP/codex-home"
 cp "$TMP/bin/claude" "$TMP/bin/codex"; cp "$TMP/bin/claude" "$TMP/bin/gemini"
-start() { rm -f "$PROFILE_ARGS"; PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start "$@" </dev/null >"$TMP/out" 2>&1; }
+# Every start here must reach the client: a missing argument file is a failure, not "no such text".
+start() { rm -f "$PROFILE_ARGS"; PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start "$@" </dev/null >"$TMP/out" 2>&1 && [ -f "$PROFILE_ARGS" ]; }
 fail() { echo "FAIL: $1"; cat "$TMP/out"; cat "$PROFILE_ARGS" 2>/dev/null; exit 1; }
 
 start claude --parallel 'split it' || fail "start claude --parallel"
@@ -50,9 +51,11 @@ sed -n 2p "$PROFILE_ARGS" | grep -q '^\[AIB PARALLEL\] .*서브에이전트' || 
 [ "$(tail -1 "$PROFILE_ARGS")" = "split it" ] || fail "claude: the task is not the last argument"
 
 start codex --parallel --effort high 'split it' || fail "start codex --parallel"
-grep -q '^developer_instructions="\[AIB PARALLEL\] [^"\\]*"$' "$PROFILE_ARGS" || fail "codex: no developer_instructions as one TOML string"
-grep -qx 'model_reasoning_effort="high"' "$PROFILE_ARGS" || fail "codex: effort lost next to --parallel"
-[ "$(tail -1 "$PROFILE_ARGS")" = "split it" ] || fail "codex: the task is not the last argument"
+[ "$(sed -E 's/^(developer_instructions="\[AIB PARALLEL\]) [^"\\]*"$/\1…"/' "$PROFILE_ARGS")" = '-c
+model_reasoning_effort="high"
+-c
+developer_instructions="[AIB PARALLEL]…"
+split it' ] || fail "codex: arguments"
 
 for c in claude codex; do
     start "$c" 'plain' || fail "start $c"
@@ -70,13 +73,26 @@ printf 'name: par\n' > agent.yaml
 echo 'PASS: --parallel keeps plan mode and --skip-permissions as they are'
 
 # The user's own developer_instructions are not replaced; the start says so.
-for cfg in "$CODEX_HOME/config.toml" .codex/config.toml; do
-    mkdir -p "$(dirname "$cfg")"; printf 'model = "x"\ndeveloper_instructions = "mine"\n' > "$cfg"
-    start codex --parallel || fail "start codex --parallel with $cfg"
-    ! grep -q 'developer_instructions' "$PROFILE_ARGS" || fail "$cfg: the user's developer_instructions were replaced"
-    grep -q 'WARN.*developer_instructions' "$TMP/out" || fail "$cfg: no warning that --parallel was not applied"
-    rm -f "$cfg"
+kept() { # <config file> <its line>
+    mkdir -p "$(dirname "$1")"; printf 'model = "x"\n%s\n' "$2" > "$1"
+    start codex --parallel || fail "start codex --parallel with $1: $2"
+    ! grep -q 'developer_instructions' "$PROFILE_ARGS" || fail "$1: the user's own was replaced: $2"
+    grep -q 'WARN.*developer_instructions' "$TMP/out" || fail "$1: no warning that --parallel was not applied: $2"
+    rm -f "$1"
+}
+for line in 'developer_instructions = "mine"' '"developer_instructions" = "mine"' "'developer_instructions'='mine'" \
+            'profiles.work.developer_instructions = "mine"' 'profiles.work = { model = "y", developer_instructions = "mine" }'; do
+    kept "$CODEX_HOME/config.toml" "$line"
 done
+kept .codex/config.toml 'developer_instructions = "mine"'
+# Codex reads project config from the repository root down to the folder it starts in.
+mkdir -p "$TMP/repo/.git" "$TMP/repo/packages/api"; cp agent.yaml "$TMP/repo/packages/api/"; cd "$TMP/repo/packages/api"
+kept "$TMP/repo/.codex/config.toml" 'developer_instructions = "mine"'
+cd "$TMP/par"
+# A comment is not a setting.
+printf '# developer_instructions = "old"\n' > "$CODEX_HOME/config.toml"
+start codex --parallel && grep -q 'AIB PARALLEL' "$PROFILE_ARGS" || fail "a commented-out key turned --parallel off"
+rm -f "$CODEX_HOME/config.toml"
 # Gemini has no such option: a warning, and it still starts.
 start gemini --parallel || fail "start gemini --parallel"
 grep -q 'WARN.*--parallel' "$TMP/out" && ! grep -q 'AIB PARALLEL' "$PROFILE_ARGS" || fail "gemini: --parallel must warn and be left out"
