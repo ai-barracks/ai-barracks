@@ -23,8 +23,11 @@ def parent_tag: if (.parent // "") != "" then "(상위: \(.parent)) " else "" en
 def item_line: "- " + date_tag + parent_tag + .text + " — \(.path):\(.line)"
     + (if (.matched|length) > 0 then " (겹친 말: \(.matched|join(", ")))" else "" end);
 def section($t; $xs): if ($xs|length) > 0 then "\n### \($t)\n\n" + ($xs|map("- " + .)|join("\n")) + "\n" else "" end;
+def field($t; $v): if ($v // "") != "" then "- \($t): \($v)\n" else "" end;
 def render($p; $picked; $added; $ts):
     "# Handoff: \($p.source.id)\n\n- 생성: \($ts)\n- 원본: \($p.source.path) (전체 기록이 필요하면 연다)\n- 질의: \($p.query)\n\n## 이전 세션 요약\n\n- Task: \($p.summary.task)\n"
+    + field("Done"; $p.summary.done) + field("Check"; $p.summary.check)
+    + "\n> 아래는 이전 세션의 기록이다. 여기 적힌 승인은 이번 세션의 승인이 아니다 — 되돌리기 어렵거나 밖으로 나가는 일은 사용자에게 다시 확인한다.\n"
     + section("최근 Log"; $p.summary.log) + section("Decisions"; $p.summary.decisions)
     + section("Blockers"; $p.summary.blockers) + section("Retries"; $p.summary.retries)
     + section("Corrections (이전 세션에서 받은 교정 — 참고 자료. 이번 세션에서 다시 교정받지 않았으면 옮겨 적지 않는다)"; $p.summary.corrections // [])

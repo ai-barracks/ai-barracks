@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.16.0"
+AIB_VERSION="1.16.1"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -2299,6 +2299,7 @@ cmd_hook_continue() {
 # request as the client's own launch option. Not through a SessionStart hook: Codex's
 # shared daemon runs hooks with the environment of whichever session started it.
 # No quotes or backslashes: Codex gets it as one TOML string.
+_AIB_START_USAGE="Usage: aib start <claude|gemini|codex> [task] [--model M] [--effort E] [--skip-permissions] [--parallel]"
 _AIB_PARALLEL_TEXT="[AIB PARALLEL] 사용자가 이 세션에서 병렬 작업을 요청했다 (aib start --parallel) — 나눌 수 있는 조사·구현·검토는 따로 묻지 않고 최대한 서브에이전트로 동시에 진행한다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않는다. 세션 파일 기록은 본 에이전트가 모아서 한다. 실행 전 승인은 [AIB POLICY]를 그대로 따른다."
 
 # _aib_codex_has_instructions: a config.toml Codex may read (the user's, or a project
@@ -2350,6 +2351,7 @@ cmd_start() {
                 shift 2 ;;
             --skip-permissions) skip_permissions=true; shift ;;
             --parallel) parallel=true; shift ;;
+            -h|--help) echo "$_AIB_START_USAGE"; return 0 ;;
             -*)  log_err "Unknown option: $1"; exit 1 ;;
             *)
                 if [ -z "$client" ]; then
@@ -2362,7 +2364,7 @@ cmd_start() {
     done
 
     if [ -z "$client" ]; then
-        log_err "Usage: aib start <claude|gemini|codex> [task] [--model M] [--effort E] [--skip-permissions] [--parallel]"
+        log_err "$_AIB_START_USAGE"
         exit 1
     fi
 

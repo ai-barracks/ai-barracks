@@ -12,19 +12,16 @@
 _AIB_VERIFY_DIR="sessions/.checks"
 _AIB_VERIFY_MAX_SECTION=4000   # characters per record section in the prompt
 
-# The record the checker reads: header fields and the sections that show work.
+# The record the checker reads: header fields and the sections that show work. <run>: the
+# check run read for it (JSON or null), the same one that is written into the answer.
 _verify_record() {
-    local file="$1" f s body
+    local file="$1" run="$2" f s body
     for f in Task Done Check Status; do
         printf -- '- %s: %s\n' "$f" "$(_aib_header_field "$file" "$f" 2>/dev/null || echo '(없음)')"
     done
     # 1.14: what `aib check run` ran for this session — the exit code, not the agent, judged it.
-    local run="sessions/.checks/runs/$(basename "$file" .md).json"
-    if [ -f "$run" ] && [ ! -L "$run" ]; then
-        jq -r 'select(.schema == 1) | "- Check 실행 기록(aib가 돌림): `\(.command)` → \(.result), exit \(.exit // "없음"), \(.seconds)초, \(.at // "")"
-               + (if (.tail // "") != "" then "\n  출력 끝: " + ((.tail | if length > 1000 then "…" + .[-1000:] else . end) | gsub("\n"; "\n  ")) else "" end)' \
-            "$run" 2>/dev/null || true
-    fi
+    jq -r 'select(. != null) | "- Check 실행 기록(aib가 돌림): `\(.command)` → \(.result), exit \(.exit // "없음"), \(.seconds)초, \(.at // "")"
+           + (if (.tail // "") != "" then "\n  출력 끝: " + ((.tail | if length > 1000 then "…" + .[-1000:] else . end) | gsub("\n"; "\n  ")) else "" end)' <<<"$run" 2>/dev/null || true
     for s in Log Decisions Blockers Retries; do
         # perl reads to the end (head -c would SIGPIPE the reader and, with pipefail,
         # empty the whole section) and cuts on a character, not a byte.
@@ -32,6 +29,14 @@ _verify_record() {
             'print length($_) > $ENV{N} ? substr($_, 0, $ENV{N}) . "\n… (잘림)" : $_')" || true
         printf '\n## %s\n%s\n' "$s" "${body:-(비어 있음)}"
     done
+}
+
+# _verify_run_read <sid>: the newest check run aib made for the session, or null. Never
+# through a link (the app reads it the same way).
+_verify_run_read() {
+    local d=sessions/.checks f
+    f="$d/runs/${1}.json"
+    [ ! -L "$d" ] && [ ! -L "$d/runs" ] && [ -f "$f" ] && [ ! -L "$f" ] && jq -ce 'select(.schema == 1)' "$f" 2>/dev/null || echo null
 }
 
 _verify_prompt() {
@@ -94,7 +99,7 @@ _verify_parse() {
 }
 
 cmd_verify() {
-    local sid="" by="" model="" json=false tout="${AIB_VERIFY_TIMEOUT:-300}" file client done check status text verdict rec tmp
+    local sid="" by="" model="" json=false tout="${AIB_VERIFY_TIMEOUT:-300}" file client done check status text verdict rec tmp run
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help) echo "Usage: aib verify <session-id> [--by claude|codex] [--model M] [--json]  The other client checks the record against Done"; return 0 ;;
@@ -119,14 +124,15 @@ cmd_verify() {
     [ "$status" != active ] || log_warn "$sid is still active — checking the record so far"
     client="$(_aib_header_field "$file" Client 2>/dev/null)" || client=""
     if [ -z "$by" ]; then case "$client" in *[Cc]odex*) by=claude ;; *) by=codex ;; esac; fi
-    text="$(_verify_run "$by" "$(_verify_prompt "$(_verify_record "$file")")" "$model" "$tout")" || return 3
+    run="$(_verify_run_read "$sid")"   # before the client starts: it takes minutes
+    text="$(_verify_run "$by" "$(_verify_prompt "$(_verify_record "$file" "$run")")" "$model" "$tout")" || return 3
     verdict="$(_verify_parse "$text")" || { log_err "verify: the answer was not a verdict: $(printf '%s' "$text" | head -c 200)"; return 3; }
     mkdir -p "$_AIB_VERIFY_DIR" || return 1
     rec="$_AIB_VERIFY_DIR/${sid}.json"
     tmp="$(mktemp "$_AIB_VERIFY_DIR/.${sid}.XXXXXX")" || return 1
     jq -n --argjson v "$verdict" --arg sid "$sid" --arg by "$by" --arg model "${model:-default}" \
-        --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg done "$done" --arg check "$check" --arg status "$status" \
-        '{schema: 1, session_id: $sid, by: $by, model: $model, at: $at, status: $status, done: $done, check: $check} + $v' \
+        --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg done "$done" --arg check "$check" --arg status "$status" --argjson run "$(jq -c 'if . == null then null else {at, command, result, exit, seconds} end' <<<"$run")" \
+        '{schema: 1, session_id: $sid, by: $by, model: $model, at: $at, status: $status, done: $done, check: $check, run: $run} + $v' \
         > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 1; }
     if $json; then jq -c . "$rec"; return 0; fi
     jq -r --arg name "$(client_name "$by")" '"교차 확인 (\($name)): \(.verdict) — \(.summary)", (.gaps[] | "  빈 곳: \(.)")' "$rec"

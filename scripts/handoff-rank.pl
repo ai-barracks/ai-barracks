@@ -270,10 +270,14 @@ sub session_summary {
     my ($raw) = @_;
     my $text = read_file_text($raw);
     die_usage("cannot read $raw") unless defined $text;
-    my (%sec, %kids, @tops, $task);
+    my (%sec, %kids, @tops, %head);   # %head: the header's own Task, Done, Check (before the first section)
     for my $b (parse_bullets([split /\r?\n/, $text, -1], 'other')) {
         my $body = $b->{text}; $body =~ s/\s+/ /g; $body =~ s/^ | $//g;
-        if (!defined $task && $body =~ /^\*\*Task\*\*:\s*(.*)$/) { $task = $1; next }
+        if (!$b->{parent} && $b->{h2} eq '' && $b->{text} =~ /^\*\*(Task|Done|Check)\*\*:\s*(.*?)\s*$/s) {
+            # As written (a command in Check keeps its spaces), on one line.
+            my ($name, $value) = ($1, $2); $value =~ s/\s*\n\s*/ /g;
+            $head{$name} //= [$b, $value]; next;
+        }
         if ($b->{parent}) { push @{ $kids{ $b->{parent} } }, $body; next }
         push @tops, [$b, $body];
     }
@@ -285,7 +289,13 @@ sub session_summary {
     }
     my @log = @{ $sec{Log} // [] };
     splice(@log, 0, @log - 5) if @log > 5;
-    return { task => $task // '', log => \@log, decisions => $sec{Decisions} // [], blockers => $sec{Blockers} // [],
+    my $field = sub {
+        my ($b, $v) = @{ $head{ $_[0] } // return '' };
+        return $kids{$b} ? join(' — ', grep { length } $v, join(' / ', @{ $kids{$b} })) : $v;
+    };
+    my ($task, $done, $check) = map { $field->($_) } qw(Task Done Check);
+    $_ = $_ eq '(pending)' ? '' : $_ for $done, $check;
+    return { task => $task, done => $done, check => $check, log => \@log, decisions => $sec{Decisions} // [], blockers => $sec{Blockers} // [],
              retries => $sec{Retries} // [], corrections => $sec{Corrections} // [] };
 }
 
