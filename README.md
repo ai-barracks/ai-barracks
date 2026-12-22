@@ -650,7 +650,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib barracks add <path> [--json]` | 이미 배럭인 폴더를 목록에만 등록, 프로젝트 파일 무변경 (v1.9) |
 | `aib barracks audit [path] [--json\|--request]` | 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법(sync·입력·선택·에이전트 안·명령), 읽기만 함 / 에이전트에게 줄 요청문 (v1.13) |
 | `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치 (v1.9, recall은 v1.10) |
-| `aib start <client> [task] [--skip-permissions]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9) |
+| `aib start <client> [task] [--skip-permissions] [--parallel]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9). `--parallel`은 이 세션에만 병렬 작업을 요청 (v1.16) |
 | `aib status` | 활성 세션 + wiki 통계 |
 | `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
 | `aib sessions clean [--dry-run]` | 빈 세션 파일 정리 |
@@ -735,6 +735,24 @@ $ aib skills doctor
 > ⚠️ **주의**: 신뢰할 수 없는 환경이나 프로덕션에서는 사용하지 마세요. 모든 tool call이 확인 없이 실행됩니다.
 
 `agent.yaml`이 `approval: all`(모든 실행 요청 전 승인)인 배럭에서는 클라이언트와 상관없이 거부합니다(v1.9).
+
+### `--parallel` (v1.16)
+
+이 세션에서만 "나눌 수 있는 일은 서브에이전트로 동시에" 하라고 요청합니다. Claude Code와 Codex에는 병렬을 기본으로 켜는 설정이 없어, aib가 요청 한 문단(`[AIB PARALLEL]`)을 클라이언트의 실행 옵션으로 넘깁니다. 대화가 압축된 뒤에도 남습니다.
+
+```bash
+aib start claude --parallel "릴리스 노트 후보 세 곳을 조사해줘"
+```
+
+| Client | Mapped Option |
+|--------|---------------|
+| Claude | `--append-system-prompt` |
+| Codex | `-c developer_instructions=…` — `config.toml`에 이미 `developer_instructions`가 있으면 바꾸지 않고 경고만 합니다 |
+| Gemini | 없음(경고 후 그대로 시작) |
+
+- 요청이지 강제가 아닙니다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않도록 적혀 있습니다.
+- 에이전트를 여럿 쓰는 만큼 사용량(한도)이 더 빨리 줄어듭니다.
+- 실행 전 승인(`approval`)과 `--skip-permissions`는 그대로 적용됩니다.
 
 ---
 

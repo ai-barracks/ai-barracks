@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.16.0] - Unreleased
+
+Parallel work, for one session. `aib start --parallel` asks the agent it starts to split independent work across subagents. CommandCenter 2.12 has a checkbox for it.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+No `aib sync` needed: no template changed.
+
+### Added
+- **`aib start <client> [task] --parallel`**. Claude Code and Codex start subagents mostly when asked, and neither documents a "parallel by default" setting, so aib passes the request (`[AIB PARALLEL]`, one paragraph) as the client's own launch option:
+  - Claude: `--append-system-prompt`. Codex: `-c developer_instructions=…`. Both were checked on the Mac to survive `/compact` (Claude Code 2.1.354, codex-cli 0.179.0).
+  - It asks for parallel research, implementation and review where the work is independent. Work on the same file, or that needs an earlier result, is not split. The main agent keeps the session file. `approval` and `--skip-permissions` work as before.
+  - It is a request, not enforcement, and it uses more of the plan's limit. How many more subagents it leads to was not measured.
+  - A Codex `config.toml` that already sets `developer_instructions` keeps it: aib warns and leaves `--parallel` out. Gemini has no such option: a warning, and it starts as usual.
+- It is not a SessionStart line like `[AIB POLICY]`: Codex's shared background server runs hooks with the environment of the session that started that server, so a per-session value would reach the wrong session or none.
+
 ## [1.15.0] - 2026-12-21
 
 Depth, on request (Rieseberg: ask for the deeper version, not the bigger one). A third default skill, `deepen`, turns on only when the user asks for depth. Before working it answers four questions: what an expert would do more, the raw data to start from, the methods and tools, and the outside judge. Then it proposes the request rewritten that way and waits for the user to pick. It is experiment E5. Design: [docs/rfcs/v1.15-deepen.md](docs/rfcs/v1.15-deepen.md).

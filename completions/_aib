@@ -83,7 +83,8 @@ _aib() {
                         '2:task:' \
                         '--model[Explicit runtime model]:model:' \
                         '--effort[Reasoning effort]:effort:' \
-                        '--skip-permissions[Skip permission prompts]'
+                        '--skip-permissions[Skip permission prompts]' \
+                        '--parallel[Ask this session to split work across subagents]'
                     ;;
                 hook)
                     _arguments -C \
