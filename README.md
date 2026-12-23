@@ -560,7 +560,7 @@ aib items                      # 이 배럭: 답 기록이 없는 질문, 확인
 - `@ID`는 aib가 붙이고 `aib items`가 보여 줍니다. 줄은 `@ID`로만 이어집니다. 이름이 비슷하거나 이어진 세션이라고 해서 잇지 않습니다.
 - **"승인됨"이라는 상태는 없습니다.** `[answer @ID]`는 답을 받았다는 에이전트의 보고입니다.
 - 읽기만 합니다. 세션 파일을 바꾸지 않고, 요청 문장도 저장하지 않습니다.
-- 여러 배럭의 것을 한 화면에서 보는 앱이 [aibtw](https://github.com/ai-barracks/ai-barracks-cc/blob/main/docs/TOWER.md)입니다. CommandCenter와 함께 쓸 수 있습니다.
+- 여러 배럭의 것을 한 화면에서 보는 앱이 [WatchTower(aibwt)](https://github.com/ai-barracks/ai-barracks-wt)입니다. CommandCenter와 함께 쓸 수 있습니다.
 - 유지할지는 30일 뒤에 정합니다. 기준은 [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md) §5에 있습니다.
 
 ### 깊게: 요청을 더 깊은 버전으로 (v1.15, 실험 E5)
