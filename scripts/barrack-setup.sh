@@ -20,10 +20,10 @@
 # the next request (a personal experiment, not a barrack setting).
 _aib_defaults_file() { echo "${AIB_DEFAULTS:-$HOME/.aib/defaults.json}"; }
 
-_AIB_DEFAULT_KEYS="approval recall claude_memory"
+_AIB_DEFAULT_KEYS="approval recall items claude_memory"
 _aib_default_allowed() {  # <key> <value>
     case "$1:$2" in
-        approval:risky|approval:all|recall:on|recall:off|claude_memory:off|claude_memory:keep) return 0 ;;
+        approval:risky|approval:all|recall:on|recall:off|items:on|items:off|claude_memory:off|claude_memory:keep) return 0 ;;
         *) return 1 ;;
     esac
 }
@@ -35,6 +35,7 @@ _aib_defaults_json() {
     [ -n "$raw" ] || raw='{}'
     jq -c '{approval: (if .approval == "all" then "all" else "risky" end),
             recall: (if .recall == "on" then "on" else "off" end),
+            items: (if .items == "on" then "on" else "off" end),
             claude_memory: (if .claude_memory == "off" then "off" else "keep" end)}' <<<"$raw"
 }
 
@@ -61,7 +62,7 @@ cmd_defaults() {
             fi ;;
         set)
             [ $# -eq 2 ] || { log_err "Usage: aib defaults set <key> <value>"; return 1; }
-            _aib_default_allowed "$1" "$2" || { log_err "Invalid: $1=$2 (approval risky|all, recall on|off, claude_memory off|keep)"; return 1; }
+            _aib_default_allowed "$1" "$2" || { log_err "Invalid: $1=$2 (approval risky|all, recall on|off, items on|off, claude_memory off|keep)"; return 1; }
             mkdir -p "$(dirname "$f")" || return 1
             local cur tmp
             cur=$(jq -c 'if type == "object" then . else {} end' "$f" 2>/dev/null) || cur='{}'
@@ -69,12 +70,14 @@ cmd_defaults() {
             tmp="$(mktemp "$f.XXXXXX")" || return 1
             jq --arg k "$1" --arg v "$2" '.[$k] = $v' <<<"$cur" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
             if [ "$1" = recall ]; then log_ok "recall=$2 (every barrack on this machine, from the next request)"
+            elif [ "$1" = items ]; then log_ok "items=$2 (every barrack on this machine, from the next session)"
             else log_ok "$1=$2 (new barracks on this machine; existing ones keep theirs)"; fi ;;
         -h|--help|*)
             echo "Usage: aib defaults get [key] [--json] | set <key> <value>"
             echo "  approval risky|all      실행 전 승인 (새 배럭의 agent.yaml approval)"
             echo "  claude_memory off|keep  새 배럭에서 Claude 자동 메모리 끄기/유지"
             echo "  recall on|off           새 요청마다 관련 기록 찾기 — 이 Mac의 모든 배럭, 바로 적용 (aib 1.10 실험, aib recall --help)"
+            echo "  items on|off            에이전트에게 결정·결과 표식을 쓰게 하기 — 이 Mac의 모든 배럭, 다음 세션부터 (aib 1.17 실험, aib items --help)"
             [ "$sub" = -h ] || [ "$sub" = --help ] ;;
     esac
 }

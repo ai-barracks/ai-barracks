@@ -539,6 +539,30 @@ aib check run --session <ID> --json    # sessions/.checks/runs/<ID>.json과 같�
 - **알리는 말**: `[AIB CHECK]` 줄이 그 세션의 `aib check run --session <ID>`을 알려 줍니다. `aib verify`는 실행 기록을 근거로 읽고, `aib barracks audit`은 최근 세션 가운데 aib가 Check를 적은 수를 셉니다.
 - **하지 않는 것**: 세션 끝 hook이 확인 명령을 자동으로 돌리지는 않습니다(몇 분 걸리는 시험도 있고, hook은 시간 제한이 짧습니다). 돌리는 것은 에이전트나 사람의 일이고, 그 결과는 aib가 받아 적습니다.
 
+### 결정과 결과를 한 줄로 (v1.17, 실험 E6)
+
+세션은 일의 단위가 아닙니다. 한 일이 여러 세션을 거치고, 한 세션에 여러 일이 섞입니다. 그래서 세션 대신 **기록 한 줄**을 모읍니다.
+
+```bash
+aib defaults set items on      # 이 Mac의 모든 배럭, 다음 세션부터 (기본은 끔)
+aib items                      # 이 배럭: 답 기록이 없는 질문, 확인하지 못한 것, 최근 결과
+```
+
+켜면 에이전트(Claude·Codex)가 세션 파일의 Log·Decisions·Blockers 줄에 표식을 붙입니다.
+
+```
+- [10:12] [ask] PR 4건을 올릴까요?
+- [10:35] [result] 1.16.0 출시 완료
+- [10:38] [gap @3f2a91c] 실제 서버 확인 1건 미실시
+- [11:20] [stop] 리모트 토글은 조사만 하고 넣지 않기로 함
+```
+
+- `@ID`는 aib가 붙이고 `aib items`가 보여 줍니다. 줄은 `@ID`로만 이어집니다. 이름이 비슷하거나 이어진 세션이라고 해서 잇지 않습니다.
+- **"승인됨"이라는 상태는 없습니다.** `[answer @ID]`는 답을 받았다는 에이전트의 보고입니다.
+- 읽기만 합니다. 세션 파일을 바꾸지 않고, 요청 문장도 저장하지 않습니다.
+- 여러 배럭의 것을 한 화면에서 보는 앱이 [WatchTower(aibwt)](https://github.com/ai-barracks/ai-barracks-wt)입니다. CommandCenter와 함께 쓸 수 있습니다.
+- 유지할지는 30일 뒤에 정합니다. 기준은 [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md) §5에 있습니다.
+
 ### 깊게: 요청을 더 깊은 버전으로 (v1.15, 실험 E5)
 
 ```
@@ -668,6 +692,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib verify <id> [--by claude\|codex] [--model M] [--json]` | 다른 클라이언트가 세션 기록만 읽고 Done 충족을 판정 — `sessions/.checks/<id>.json` (v1.12). `aib check run` 기록이 있으면 함께 읽음 (v1.14) |
 | `aib check run [--session ID] [--timeout SEC] [--json] [-- <명령>]` | agent.yaml `check`(또는 준 명령)를 aib가 돌려 종료 코드로 판정 — 활성 세션의 Check 줄과 `sessions/.checks/runs/<ID>.json`에 (v1.14) |
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
+| `aib items [--days N] [--json]` / `aib items --all --json` | 사용자가 정할 것·달라진 결과·확인하지 못한 것: 세션 기록에서 표식이 있는 줄만 모음 (v1.17 실험) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
 | `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |

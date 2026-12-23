@@ -43,6 +43,7 @@ _aib_commands() {
         'barracks:Manage registered barracks (add|list|remove|route|refresh|gc)'
         'defaults:Personal defaults (new barracks; recall on this Mac)'
         'handoff:Pick related evidence for continuing a session'
+        'items:What waits for you, what changed, what is unconfirmed (experiment)'
         'recall:Records of this barrack that overlap a request (experiment)'
         'rules:Check, review and adopt rules (check|candidates|adopt|dismiss)'
         'context:Show always-loaded context size'

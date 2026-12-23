@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.16.1"
+AIB_VERSION="1.17.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -108,6 +108,14 @@ if [ -f "$_AIB_CHECK_RUN_SH" ]; then
     source "$_AIB_CHECK_RUN_SH"
 else
     cmd_check_run() { echo "check run unavailable: ${_AIB_CHECK_RUN_SH} missing (reinstall aib)" >&2; return 2; }
+fi
+# Marked lines of the records as items: waiting, changed, unconfirmed (aib 1.17, experiment).
+_AIB_ITEMS_SH="$(dirname "$TEMPLATE_DIR")/scripts/items.sh"
+if [ -f "$_AIB_ITEMS_SH" ]; then
+    source "$_AIB_ITEMS_SH"
+else
+    cmd_items() { echo "aib items unavailable: ${_AIB_ITEMS_SH} missing (reinstall aib)" >&2; return 1; }
+    _aib_items_lines() { return 0; }
 fi
 # Making and adding barracks (aib 1.9.0): defaults, init options and previews,
 # sync preview, barracks add, doctor --json. Plain `aib init` works without it.
@@ -1703,6 +1711,7 @@ cmd_hook_start() {
     echo ""
     _aib_policy_line . "$session_id"
     echo ""
+    _aib_items_lines || true   # 1.17, only with `aib defaults set items on`
     # 1.9.0: the [AIB FILES] block ("customize SOUL.md …") left this context. It told
     # the agent to edit SOUL.md, which the agent only reads; it is guidance for the
     # person, so `aib init` prints it once instead.
@@ -3539,6 +3548,7 @@ case "${1:-}" in
         ;;
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
+    items)   shift; cmd_items "$@" ;;
     verify)  shift; cmd_verify "$@" ;;
     check)
         shift
@@ -3593,6 +3603,7 @@ case "${1:-}" in
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
+        echo "  items [--all] [--json]        What waits for you, what changed, what is unconfirmed (marked lines; experiment)"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
         echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
         echo "  check run [--session ID] [-- <cmd>]  Run agent.yaml check (or <cmd>); aib writes the result to the session's Check"

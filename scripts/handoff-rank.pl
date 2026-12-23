@@ -114,13 +114,19 @@ sub first_date { my ($s) = @_; return ($s // '') =~ /(\d{4}-\d{2}-\d{2})/ ? $1 :
 # HTML comments; indented non-bullet lines continue the current bullet.
 sub parse_bullets {
     my ($lines, $kind) = @_;
-    my ($h1, $h2, $h2date, $fence, $comment, $cur) = ('', '', '', 0, 0, undef);
+    my ($h1, $h2, $h2date, $fence, $comment, $cur) = ('', '', '', '', 0, undef);
     my (@out, @stack);
     for my $i (0 .. $#$lines) {
         my $l = $lines->[$i];
         if ($comment) { $comment = 0 if $l =~ /-->/; next }       # a fence inside a comment is text
         if (!$fence && $l =~ /^\s*<!--/) { $comment = 1 unless $l =~ /-->/; $cur = undef; next }
-        if ($l =~ /^\s*(?:```|~~~)/) { $fence = !$fence; $cur = undef; next }
+        # A fence ends with its own character, at least as many, and nothing after it.
+        if ($l =~ /^\s*(`{3,}|~{3,})(.*)$/) {
+            my ($mark, $rest) = ($1, $2);
+            if (!$fence) { $fence = $mark }
+            elsif (substr($mark, 0, 1) eq substr($fence, 0, 1) && length($mark) >= length($fence) && $rest =~ /^\s*$/) { $fence = '' }
+            $cur = undef; next;
+        }
         next if $fence;
         if ($l =~ /^#\s+(.*)$/)  { $h1 = $1 if $h1 eq ''; ($cur, @stack) = (undef); next }
         if ($l =~ /^##\s+(.*)$/) { ($h2, $h2date) = ($1, first_date($1)); ($cur, @stack) = (undef); next }
