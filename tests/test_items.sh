@@ -133,6 +133,21 @@ st() { jq -n --arg s "$1" --arg st "$2" --argjson p "$3" --arg l "$4" '{version:
 st "$A" blocked "$live" "$(ps -o lstart= -p $live | tr -s ' ' | sed 's/^ *//;s/ *$//')"
 st codex-20261220-090000-bbbbbbbb working "$live" "Mon Jan 1 00:00:00 2001"
 items | jq -e --arg a "$A" '[.sessions[] | select(.live != null) | {(.id[0:6]): [.live.state, .live.running, .live.origin]}] | add == {"claude": ["blocked", true, "hook"], "codex-": ["working", false, "hook"]}' >/dev/null || fail "live: $(items | jq -c '[.sessions[] | .live]')"
+# One Claude process, one session at a time: after /compact it is the newest one's, and the
+# older ones only look alive. A Codex server does run several at once.
+L="$(ps -o lstart= -p $live | tr -s ' ' | sed 's/^ *//;s/ *$//')"
+two() {   # <source>: both sessions on the same process, $A the later one
+    local sid ts=1797900100
+    for sid in claude-20261219-100000-aaaaaaaa "$A"; do
+        jq -n --arg s "$sid" --argjson t "$ts" --argjson p "$live" --arg l "$L" --arg src "$1" \
+            '{version:1,session_id:$s,state:"working",event:"x",source:$src,ts:$t,pid:$p,lstart:$l}' > "sessions/.live/$sid.status"
+        ts=$((ts + 100))
+    done
+}
+two claude_hook
+items | jq -e --arg a "$A" --arg o claude-20261219-100000-aaaaaaaa '[.sessions[] | select(.id == $a or .id == $o) | {(.id): .live.running}] | add == {($a): true, ($o): false}' >/dev/null || fail "a session the process has left still counts as running: $(items | jq -c '[.sessions[] | [.id[0:15], .live.running]]')"
+two codex_hook
+items | jq -e '[.sessions[] | select(.live.running)] | length == 2' >/dev/null || fail "two sessions of one Codex server became one"
 kill "$live"; wait "$live" 2>/dev/null
 pass "sessions: agent's word, aib's run, another model's reading (old when a run came after), hook state"
 

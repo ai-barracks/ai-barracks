@@ -203,7 +203,14 @@ sub live_states {
     my %started;
     my $pids = join(',', map { $_->{pid} } values %live);
     if ($pids ne '') { for (qx{LC_ALL=C ps -o pid=,lstart= -p $pids 2>/dev/null}) { my ($p, @t) = split; $started{$p} = "@t" } }
+    # A Claude process has one session at a time; /compact and /clear start the next one in
+    # it. The newest has it, the others only look alive. (A Codex server runs several.)
+    my %holder;
+    for my $sid (sort { $live{$b}{ts} <=> $live{$a}{ts} || $a cmp $b } keys %live) {
+        $holder{ $live{$sid}{pid} } //= $sid if ($live{$sid}{source} // '') eq 'claude_hook';
+    }
     return { map { my $l = $live{$_}; my $now = $started{ $l->{pid} };
+        $now = undef if ($l->{source} // '') eq 'claude_hook' && $holder{ $l->{pid} } ne $_;
         $_ => { origin => 'hook', state => $l->{state}, at => iso($l->{ts}), ts => $l->{ts},
                 running => defined $now && (!$l->{lstart} || $l->{lstart} eq $now) ? JSON::PP::true : JSON::PP::false } } keys %live };
 }
