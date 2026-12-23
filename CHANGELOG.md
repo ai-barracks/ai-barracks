@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.17.0] - Unreleased
+## [1.17.0] - 2026-12-23
 
 A session is not a piece of work: one spans several sessions, and one session holds several. `aib items` reads single lines instead, so that what waits for you, what changed and what is unconfirmed can be seen in one place. It is the base of aibtw, a second app, and experiment E6: off until you turn it on. Design: [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md).
 
