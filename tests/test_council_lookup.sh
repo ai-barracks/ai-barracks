@@ -53,4 +53,17 @@ out="$(cd "$TMP/work" && AIB_COUNCIL_SCRIPT="$TMP/env-council.sh" "$TMP/manual/b
 [ "$out" = "ENV_COUNCIL:t" ] || fail "env override: unexpected output: $out"
 pass "AIB_COUNCIL_SCRIPT override wins"
 
+# --- Test 4: a folder's own ./scripts/council.sh runs only when named --------------
+# It came before the installed script, so `aib council` in a folder got from somewhere
+# ran whatever it had there.
+mkdir -p "$TMP/work/scripts"
+printf '#!/usr/bin/env bash\necho "LOCAL:$*"\n' > "$TMP/work/scripts/council.sh"
+chmod +x "$TMP/work/scripts/council.sh"
+out="$(cd "$TMP/work" && "$TMP/manual/bin/aib" council "t" 2>&1)" || fail "folder with council.sh: exited non-zero: $out"
+[ "$out" = "STUB_COUNCIL:t" ] || fail "a folder's own council.sh ran unasked: $out"
+out="$(cd "$TMP/work" && AIB_COUNCIL_SCRIPT=./scripts/council.sh "$TMP/manual/bin/aib" council "t" 2>&1)" \
+    || fail "folder's council.sh by AIB_COUNCIL_SCRIPT: exited non-zero: $out"
+[ "$out" = "LOCAL:t" ] || fail "AIB_COUNCIL_SCRIPT=./scripts/council.sh: unexpected output: $out"
+pass "a folder's own council.sh runs only when AIB_COUNCIL_SCRIPT names it"
+
 echo "All council lookup tests passed."

@@ -313,6 +313,8 @@ aib council -m pipeline "ClickHouse 마이그레이션 전략"
 aib council --json -o result.json -r 2 "마이크로서비스 vs 모놀리스"
 ```
 
+늘 aib와 함께 설치된 스크립트로 돕니다. 폴더에 있는 `./scripts/council.sh`는 `AIB_COUNCIL_SCRIPT=./scripts/council.sh`로 지정할 때만 씁니다(v1.18).
+
 ### 모델과 실행 안전성
 
 기본 model/effort는 CLI runtime에 맡깁니다. 계정별 가용성이 확인된 모델만 환경변수로 선택하세요:

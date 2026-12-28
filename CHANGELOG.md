@@ -2,6 +2,9 @@
 
 ## [1.18.0] - 2026-12-29
 
+### Changed
+- **`aib council` no longer runs a `./scripts/council.sh` it finds in the current folder.** That file came before the installed one, so in a folder that came from somewhere else its own script would have run. To use a folder's script, name it: `AIB_COUNCIL_SCRIPT=./scripts/council.sh aib council …`. If you have such a folder, `aib council` there now uses the installed script.
+
 ### Fixed
 - **The skill trigger eval counted a failed call as a wrong answer** (`tests/manual/skill_trigger_eval.sh`, for developing aib). A run whose calls all hit the usage limit looked like a model below the threshold.
   - Failed calls are in no score. The summary line gives their number (`| no verdict: 1 of 4 calls failed`), and the exit code is 3: run it again.

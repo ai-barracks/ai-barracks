@@ -2918,7 +2918,8 @@ cmd_council() {
         exit 1
     fi
 
-    # Locate council.sh (priority: env > workspace-local > installed payload > fallback)
+    # Locate council.sh (priority: env > installed payload > fallback). A folder's own
+    # ./scripts/council.sh runs only when AIB_COUNCIL_SCRIPT names it (1.18).
     # The installed payload is the sibling of TEMPLATE_DIR — the same anchor used to
     # source native-codex.sh — so versioned installs (share/ai-barracks/<ver>/) work too.
     local council_script=""
@@ -2927,8 +2928,6 @@ cmd_council() {
     payload_scripts="$(dirname "$TEMPLATE_DIR")/scripts"
     if [ -n "${AIB_COUNCIL_SCRIPT:-}" ] && [ -x "$AIB_COUNCIL_SCRIPT" ]; then
         council_script="$AIB_COUNCIL_SCRIPT"
-    elif [ -x "./scripts/council.sh" ]; then
-        council_script="./scripts/council.sh"
     elif [ -x "${payload_scripts}/council.sh" ]; then
         council_script="${payload_scripts}/council.sh"
     elif [ -x "${script_dir}/../scripts/council.sh" ]; then
