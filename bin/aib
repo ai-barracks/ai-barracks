@@ -808,13 +808,15 @@ _aib_lstart() {
 # run_id preserved from existing .status unless event==SessionStart or no file.
 # conversation (Claude's own session id) is recorded at SessionStart and only kept after
 # that: a session whose start did not name it is never given one by a later event.
+# A Claude session that ended or was replaced meanwhile is left as it is: this hook found
+# it before that and is only late.
 aib_live_write() {
     local sid="${1:-}" state="${2:-}" event="${3:-}" reason="${4:-null}"
     if [ -z "$sid" ] || [ -z "$state" ] || [ -z "$event" ]; then return 0; fi  # best-effort: never crash a hook
     local client="${AIB_LIVE_CLIENT:-claude}"
     local live_dir="sessions/.live"
     local f="${live_dir}/${sid}.status"
-    local now pid conf lstart comm run_id tmp cwd conv=""
+    local now pid conf lstart comm run_id tmp cwd conv="" last="" newer=""
     mkdir -p "$live_dir"
     now="$(date +%s)"
     read -r pid conf <<<"$(_aib_anchor_pid "$client")"
@@ -826,7 +828,8 @@ aib_live_write() {
         run_id="${now}-${pid}-${RANDOM}"
         if [ "$event" = "SessionStart" ] && [ "$client" = claude ]; then conv="$(_aib_payload_conversation)"; fi
     else
-        IFS='|' read -r run_id conv <<<"$(jq -r '"\(.run_id // "")|\(.conversation // "")"' "$f" 2>/dev/null)"
+        IFS='|' read -r run_id conv last newer <<<"$(jq -r '"\(.run_id // "")|\(.conversation // "")|\(.event // "")|\(.superseded_by // "")"' "$f" 2>/dev/null)"
+        if [ "$client" = claude ] && { [ -n "$newer" ] || [ "$last" = SessionEnd ]; }; then return 0; fi
         [ -z "$run_id" ] && run_id="${now}-${pid}"
     fi
     tmp="$(mktemp "${live_dir}/.${sid}.XXXXXX")" || return 1
@@ -937,21 +940,26 @@ _aib_sidecar_field() {
 # _aib_supersede_earlier <sid>: this session's conversation has just started again. Its
 # earlier sessions whose end was lost — on this process, or on one that is dead — are
 # marked with superseded_by: only now is it certain which one is newer (IDs of the same
-# second are not in order). Their files are not touched.
+# second are not in order). Their files are not touched. Two starts that overlap take
+# turns, and the one already marked marks nobody, so exactly one goes on.
 _aib_supersede_earlier() {
-    local sid="$1" conv here f old tmp
+    local sid="$1" conv here f old tmp lock try
     conv="$(_aib_sidecar_field "$sid" conversation)"
     [ -n "$conv" ] || return 0
+    lock="sessions/.live/.start-${conv}"
+    # After a second the lock was left by a hook that was killed.
+    for try in 1 2 3 4 5 6 7 8 9 10; do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
     here="$(_aib_sidecar_field "$sid" pid)|$(_aib_sidecar_field "$sid" lstart)"
-    while IFS= read -r f; do
+    [ -n "$(_aib_sidecar_field "$sid" superseded_by)" ] || while IFS= read -r f; do
         old="$(basename "$f" .status)"
         [ "$old" != "$sid" ] && [ "$(_aib_sidecar_field "$old" conversation)" = "$conv" ] || continue
         [ "$(_aib_sidecar_field "$old" event)" != SessionEnd ] || continue
         [ "$(_aib_sidecar_field "$old" pid)|$(_aib_sidecar_field "$old" lstart)" = "$here" ] \
             || [ "$(_session_is_alive "$old")" = dead ] || continue
-        tmp="$(mktemp "sessions/.live/.${old}.XXXXXX")" || return 1
+        tmp="$(mktemp "sessions/.live/.${old}.XXXXXX")" || break
         if jq --arg by "$sid" '.superseded_by = $by' "$f" > "$tmp" 2>/dev/null; then mv "$tmp" "$f"; else rm -f "$tmp"; fi
     done < <(grep -lF "\"$conv\"" sessions/.live/*.status 2>/dev/null)
+    rmdir "$lock" 2>/dev/null || true
     return 0
 }
 
@@ -962,7 +970,7 @@ _aib_supersede_earlier() {
 #   exit 1            : not recorded here (caller MAY use the PID map)
 #   exit 2            : recorded, but over (ended, superseded) or not certain which one
 _aib_conversation_session() {
-    local conv="$1" pid conf lstart f row sid at here="" away="" m=0 n=0 over=0
+    local conv="$1" pid conf lstart f row sid at here="" away="" m=0 n=0 over=0 others=0
     read -r pid conf <<<"$(_aib_anchor_pid claude)"
     lstart="$(_aib_lstart "$pid")"
     while IFS= read -r f; do
@@ -973,29 +981,45 @@ _aib_conversation_session() {
         case "$at" in
             here)        here="$sid"; m=$((m + 1)) ;;
             "here over") over=1 ;;
-            away)        away="$sid"; n=$((n + 1)) ;;
+            away)        if [ "$conf" = low ] && [ "$(_session_is_alive "$sid")" = dead ]; then away="$sid"; n=$((n + 1)); else others=1; fi ;;
+            "away over") others=1 ;;
         esac
     done < <(grep -lF "\"$conv\"" sessions/.live/*.status 2>/dev/null)
     if [ "$m" -eq 1 ]; then printf '%s\n' "$here"; return 0; fi
     [ "$m" -eq 0 ] && [ "$over" -eq 0 ] || return 2
-    # The client process is not among this hook's parents (it died first): the only running
-    # session of the conversation is the one meant. Two are not told apart.
-    [ "$conf" = low ] && [ "$n" -gt 0 ] || return 1
-    [ "$n" -eq 1 ] || return 2
-    printf '%s\n' "$away"
+    [ "$conf" = low ] || return 1
+    # The client process is not among this hook's parents: it died first. The one open
+    # session of the conversation whose process is dead is the one meant. Two are not told
+    # apart, and one whose process still runs is not this hook's.
+    if [ "$n" -eq 1 ]; then printf '%s\n' "$away"; return 0; fi
+    [ "$n" -eq 0 ] && [ "$others" -eq 0 ] || return 2
+    return 1
 }
 
-# _aib_not_ours <sid> <conversation>: 0 when a session found without the conversation (PID
-# map, .active, last row) must not be written: its sidecar names another conversation or a
-# newer session of it, or the hook names none while several run on that process.
+# _aib_not_ours <sid> <conversation>: 0 when a Claude session found without the conversation
+# (PID map, .active, last row) must not be written: its sidecar names another process,
+# another conversation or a newer session of it, or the hook names none while several run
+# on that process. Taken as before: a session without a sidecar, and one whose start named
+# no conversation when its process is gone.
 _aib_not_ours() {
-    local recorded
-    recorded="$(_aib_sidecar_field "$1" conversation)"
-    [ -n "$recorded" ] || return 1
+    local own="sessions/.live/${1}.status" recorded owner pid conf f
+    [ -f "$own" ] || return 1
     [ -z "$(_aib_sidecar_field "$1" superseded_by)" ] || return 0
+    owner="$(jq -r '"\(.pid)|\(.lstart // "")"' "$own" 2>/dev/null)" || return 0
+    recorded="$(_aib_sidecar_field "$1" conversation)"
+    read -r pid conf <<<"$(_aib_anchor_pid claude)"
+    if [ "$conf" != high ] || [ "$owner" != "${pid}|$(_aib_lstart "$pid")" ]; then
+        [ "$(_session_is_alive "$1")" != alive ] || return 0
+        [ "$conf" = low ] || [ -z "$recorded" ] || return 0
+    fi
+    [ -n "$recorded" ] || return 1
     if [ -n "$2" ]; then [ "$recorded" != "$2" ]; return; fi
-    [ "$(jq -r --slurpfile own "sessions/.live/${1}.status" 'select(.pid == $own[0].pid and .lstart == $own[0].lstart
-            and .event != "SessionEnd") | .conversation // empty' sessions/.live/*.status 2>/dev/null | sort -u | wc -l)" -gt 1 ]
+    # One file at a time: a damaged one must not hide the rest.
+    while IFS= read -r f; do
+        jq -e --arg o "$owner" --arg c "$recorded" '"\(.pid)|\(.lstart // "")" == $o and .event != "SessionEnd"
+            and (.conversation // $c) != $c' "$f" >/dev/null 2>&1 && return 0
+    done < <(grep -lE "\"pid\": *${owner%%|*}([^0-9]|\$)" sessions/.live/*.status 2>/dev/null)
+    return 1
 }
 
 # _aib_hook_session <client> <conversation>: the session this hook call is about, by its
@@ -1007,7 +1031,7 @@ _aib_hook_session() {
         [ "$rc" -eq 1 ] || return "$rc"
     fi
     sid="$(_aib_pid_to_session "$1")" || return $?
-    if _aib_not_ours "$sid" "$2"; then return 2; fi
+    if [ "$1" = claude ] && _aib_not_ours "$sid" "$2"; then return 2; fi
     printf '%s\n' "$sid"
 }
 
@@ -1027,7 +1051,8 @@ _aib_compacted_session() {
 
 # _aib_hook_compacted <sid>: say again what the compaction dropped, and nothing else:
 # no new file, row, .active or map, no state change (a manual /compact may come while the
-# session rests), and no carry-over from earlier sessions.
+# session rests), and no carry-over from earlier sessions (of the items lines only the
+# first, how to mark a line).
 _aib_hook_compacted() {
     local sid="$1"
     [ -z "${CLAUDE_ENV_FILE:-}" ] || echo "MAP_SESSION_ID=${sid}" >> "$CLAUDE_ENV_FILE"
@@ -1039,7 +1064,7 @@ _aib_hook_compacted() {
     echo ""
     _aib_policy_line . "$sid"
     echo ""
-    _aib_items_lines || true
+    _aib_items_lines | sed -n 1p || true
 }
 
 # Remove this PID's mapping, but only if it still points to the given session.
@@ -1162,7 +1187,7 @@ cmd_hook_event() {
     if [ -z "$sid" ]; then
         [ -f "sessions/.active" ] || return 0      # no active session: silent no-op
         sid="$(cat sessions/.active 2>/dev/null)"
-        if [ -n "$sid" ] && _aib_not_ours "$sid" "$conv"; then return 0; fi
+        if [ -n "$sid" ] && [ "$client" = claude ] && _aib_not_ours "$sid" "$conv"; then return 0; fi
     fi
     [ -z "$sid" ] && return 0
     local state reason prompt_payload=""
@@ -2356,7 +2381,7 @@ cmd_hook_end() {
     fi
     if [ -z "$session_id" ]; then
         session_id=$(grep "^| ${client}-" "SESSIONS.md" 2>/dev/null | tail -1 | awk -F'|' '{print $2}' | tr -d ' ' || true)
-        if [ -n "$session_id" ] && _aib_not_ours "$session_id" "$conv"; then session_id=""; fi
+        if [ -n "$session_id" ] && [ "$client" = claude ] && _aib_not_ours "$session_id" "$conv"; then session_id=""; fi
     fi
 
     # Transcript archive first (runs once): the worker is detached and never touches the

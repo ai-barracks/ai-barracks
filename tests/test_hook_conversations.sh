@@ -122,8 +122,9 @@ barrack crashed
 sleep 600 & R=$!
 AIB_LIVE_PID="$R" start "$A" startup; a="$SID"; kill "$R"; wait "$R" 2>/dev/null
 start "$A" resume; again="$SID"
-( _aib_anchor_pid() { echo "1 low"; }; payload "$A" SessionEnd "" | cmd_hook_end claude ) >/dev/null 2>&1
-check "resumed after a crash: an orphan end finds the running one" "$(status "$again") $([ "$(status "$a")" != completed ] && echo open)" "completed open"
+orphan() { ( _aib_anchor_pid() { echo "1 low"; }; _ARCH_END_DONE=""; payload "$1" SessionEnd "" | cmd_hook_end claude ) >/dev/null 2>&1; }
+orphan "$A"
+check "resumed after a crash: the late end of the dead process does not end the running one" "$(status "$again") $(sealed "$again") $(row "$again")" "active no 1"
 
 # 7. One conversation open in two processes.
 barrack two-processes
@@ -132,17 +133,22 @@ event "$A" Stop
 check "each process has its own session" "$(last "$a") $(last "$b")" "Stop SessionStart"
 AIB_LIVE_PID="$Q" finish "$A"
 check "ending one leaves the other" "$(status "$a") $(status "$b")" "active completed"
+AIB_LIVE_PID="$Q" finish "$A"
+check "also when that end runs twice" "$(status "$a") $(sealed "$a") $(row "$a")" "active no 1"
 
 # The end hook runs twice: by the second time the last row is somebody else's.
 barrack end-twice
 start "$A" startup; a="$SID"; AIB_LIVE_PID="$Q" start "$B" startup; b="$SID"
 AIB_LIVE_PID="$Q" finish "$B"; AIB_LIVE_PID="$Q" finish "$B"
 check "a second end does not end the session in the last row" "$(status "$b") $(status "$a") $(sealed "$a")" "completed active no"
+edit_status "$a" 'del(.conversation)'; orphan "$B"
+check "nor one an older aib started" "$(status "$a") $(sealed "$a")" "active no"
 
 # 8. The client died before its end hook ran: no `claude` among the parents.
 barrack orphan
-start "$A" startup; a="$SID"; AIB_LIVE_PID="$Q" start "$B" startup; b="$SID"
-orphan() { ( _aib_anchor_pid() { echo "1 low"; }; _ARCH_END_DONE=""; payload "$1" SessionEnd "" | cmd_hook_end claude ) >/dev/null 2>&1; }
+sleep 600 & R=$!
+AIB_LIVE_PID="$R" start "$A" startup; a="$SID"; AIB_LIVE_PID="$Q" start "$B" startup; b="$SID"
+kill "$R"; wait "$R" 2>/dev/null
 orphan "$A"
 check "an orphan end finds its conversation, not the last row" "$(status "$a") $(status "$b")" "completed active"
 orphan cccccccc-3333-4333-8333-333333333333
@@ -172,6 +178,13 @@ check "no payload, one conversation: as before" "$(last "$a")" "Stop"
 start "$B" startup; b="$SID"
 "$AIB_BIN" hook event claude Stop </dev/null >/dev/null 2>&1; "$AIB_BIN" hook end claude </dev/null >/dev/null 2>&1
 check "no payload, two conversations: nobody is ended" "$(last "$b") $(status "$a") $(status "$b")" "SessionStart active active"
+echo '{ broken "pid": '"$P"',' > sessions/.live/claude-20200101-000000-broken00.status
+"$AIB_BIN" hook end claude </dev/null >/dev/null 2>&1
+check "also next to a damaged sidecar" "$(status "$a") $(status "$b")" "active active"
+rm -f sessions/.live/claude-20200101-000000-broken00.status
+finish "$B"; AIB_LIVE_PID="$Q" start cccccccc-3333-4333-8333-333333333333 startup; c="$SID"
+"$AIB_BIN" hook end claude </dev/null >/dev/null 2>&1; "$AIB_BIN" hook event claude Stop </dev/null >/dev/null 2>&1
+check "no payload and no map: another process's session is not touched" "$(status "$c") $(last "$c")" "active SessionStart"
 
 # 11. A payload over the read limit is cut; only the base fields before the tool's count.
 barrack large
@@ -188,5 +201,20 @@ check "an id inside the tool's input is not a conversation" "$(last "$b")" "Sess
 echo '{"conversation": "'"$A"'", broken' > sessions/.live/claude-20200101-000000-broken00.status
 event "$A" Stop
 check "a damaged sidecar is skipped" "$(last "$a")" "Stop"
+
+# 13. Hooks that overlap. A slow one, which found its session before that was over, does not
+#     bring it back; two starts of one conversation do not both give way.
+barrack overlap
+start "$A" startup; a="$SID"; finish "$A"
+aib_live_write "$a" working PostToolUse tool_activity
+check "a late write does not reopen an ended session" "$(last "$a")" "SessionEnd"
+start "$B" startup; b="$SID"; edit_status "$b" '.superseded_by = "claude-x"'
+aib_live_write "$b" done Stop turn_complete
+check "nor one that was replaced" "$(_aib_sidecar_field "$b" superseded_by)" "claude-x"
+barrack two-starts
+for s in one two; do payload "$A" SessionStart compact > in; _ARCH_PAYLOAD="$(cat in)"; aib_live_write "claude-$s" working SessionStart session_start; done
+_aib_supersede_earlier claude-one; _aib_supersede_earlier claude-two
+check "of two overlapping starts exactly one goes on" "$(_aib_conversation_session "$A")" "claude-one"
+_ARCH_PAYLOAD=""
 
 exit "$FAILED"

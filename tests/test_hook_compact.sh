@@ -66,6 +66,18 @@ barrack old
 start "$U1" startup >/dev/null; sid="$(mapped)"
 jq 'del(.conversation)' "sessions/.live/$sid.status" > m && mv m "sessions/.live/$sid.status"
 start "$U1" compact >/dev/null
-[ "$(files)" = 2 ] && pass "without a recorded conversation nothing is guessed" || fail "guessed the conversation"
+[ "$(files)" = 2 ] && [ "$(mapped)" != "$sid" ] && pass "without a recorded conversation nothing is guessed" || fail "guessed the conversation"
+sid="$(mapped)"; start "$U1" compact >/dev/null
+[ "$(files)" = 2 ] && [ "$(mapped)" = "$sid" ] && pass "from then on it stays in that file" || fail "the next compaction made another file ($(files))"
+
+# 5. What the compaction dropped is said again; what belongs to other sessions is not.
+barrack items
+start "$U1" startup >/dev/null; sid="$(mapped)"
+_sed_inplace "sessions/$sid.md" -e 's/^- \*\*Task\*\*:.*/- **Task**: 진짜 작업/' -e "s/^## Decisions.*/&\\
+- [$(date +%H:%M)] [ask] 옛 질문/"
+out="$(AIB_ITEMS=on start "$U1" compact)"
+case "$out" in *"[AIB ITEMS]"*) pass "how to mark lines is said again" ;; *) fail "no word on marking lines" ;; esac
+case "$out" in *"옛 질문"*) fail "old questions came back with the compaction" ;; *) pass "old questions are not" ;; esac
+[[ "$(AIB_ITEMS=on start "$U2" startup)" == *"옛 질문"* ]] && pass "a new session does hear them" || fail "the question was not there to begin with"
 
 exit "$FAILED"
