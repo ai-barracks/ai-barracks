@@ -681,6 +681,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib start <client> [task] [--skip-permissions] [--parallel]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9). `--parallel`은 이 세션에만 병렬 작업을 요청 (v1.16) |
 | `aib status` | 활성 세션 + wiki 통계 |
 | `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
+| `aib sessions log [--session ID] [--section S] "<글>"` | 이 세션 기록의 Log(또는 Decisions·Blockers·Retries)에 한 줄 덧붙임. 시각은 aib가 찍고, 다른 바이트는 그대로. 어느 세션인지 확실하지 않거나 끝난 세션이면 쓰지 않음 (v1.18) |
 | `aib sessions clean [--dry-run]` | 빈 세션 파일 정리 |
 | `aib sessions gc [--dry-run]` | 죽은 liveness sidecar + stuck-active 세션 파일 수거 (변종 B/G, v1.3.2) |
 | `aib sessions verify [--quiet]` | 봉인 이후 바뀐 종료 세션 파일 보고 (exit 0 정상 / 1 변경·삭제 / 2 검증 불가) |

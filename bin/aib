@@ -111,6 +111,14 @@ if [ -f "$_AIB_CHECK_RUN_SH" ]; then
 else
     cmd_check_run() { echo "check run unavailable: ${_AIB_CHECK_RUN_SH} missing (reinstall aib)" >&2; return 2; }
 fi
+# One line appended to a session's record, time stamped by aib (1.18).
+_AIB_SESSION_LOG_SH="$(dirname "$TEMPLATE_DIR")/scripts/session-log.sh"
+if [ -f "$_AIB_SESSION_LOG_SH" ]; then
+    source "$_AIB_SESSION_LOG_SH"
+else
+    cmd_sessions_log() { echo "aib sessions log unavailable: ${_AIB_SESSION_LOG_SH} missing (reinstall aib)" >&2; return 1; }
+    _aib_session_locked() { shift; "$@"; }
+fi
 # Marked lines of the records as items: waiting, changed, unconfirmed (aib 1.17, experiment).
 _AIB_ITEMS_SH="$(dirname "$TEMPLATE_DIR")/scripts/items.sh"
 if [ -f "$_AIB_ITEMS_SH" ]; then
@@ -3743,7 +3751,8 @@ case "${1:-}" in
             gc)    shift; cmd_sessions_gc "$@" ;;
             verify) shift; cmd_sessions_verify "$@" ;;
             seal)  shift; cmd_sessions_seal "$@" ;;
-            *)     log_err "Usage: aib sessions <clean|state|gc|verify|seal> [args]"; exit 1 ;;
+            log)   shift; cmd_sessions_log "$@" ;;
+            *)     log_err "Usage: aib sessions <log|clean|state|gc|verify|seal> [args]"; exit 1 ;;
         esac
         ;;
     archive) shift; cmd_archive "$@" ;;
@@ -3808,6 +3817,7 @@ case "${1:-}" in
         echo "  hook continue <session_id>     Continue another CLI's session"
         echo "  barracks [list|remove|route|refresh]   Manage registered barracks"
         echo "  status                         Show active sessions and wiki"
+        echo "  sessions log [--session ID] [--section S] \"<text>\"  Append a line to this session's record; aib stamps the time"
         echo "  sessions clean [--dry-run]     Remove empty (no task + no log) sessions"
         echo "  sessions gc [--dry-run]        Reap dead liveness sidecars + stuck-active session files"
         echo "  sessions verify [--quiet]      Report ended session files changed after their seal"

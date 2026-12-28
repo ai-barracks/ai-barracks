@@ -3,6 +3,10 @@
 ## [1.18.0] - 2026-12-29
 
 ### Added
+- **`aib sessions log [--session ID] [--section Log|Decisions|Blockers|Retries] "<text>"`** appends one line to this session's record. aib stamps the time (`- [HH:MM] …` in Log and Retries, `- …` in Decisions and Blockers), so nobody guesses it, and no ad-hoc script has to touch the file.
+  - Nothing else in the file changes. Commands that run at the same moment take turns, and an edit by the agent in between is kept: aib compares before it replaces, and starts again. `aib check run` writes its Check line in the same turn.
+  - The session is `--session`, else `MAP_SESSION_ID`, else the one of the Claude or Codex process that runs the command. When that is not certain, nothing is written and the error asks for `--session`. That is so for two conversations in one Claude process without a conversation ID, and for a `MAP_SESSION_ID` of another client.
+  - An ended (`completed`, `interrupted`) or sealed session is refused. So is a text that opens a code block or a comment, because it would hide the lines after it.
 - **`aib context budget` shows what the SessionStart hook adds** (`hook_bytes` in `--json`): the size of the text the last `aib hook start` gave the agent, `null` before the first one. Codex's own hook is not measured, and a compaction does not count as a start. The old `hook: "unmeasured"` stays for readers that expect it.
 - **What earlier sessions wrote is marked as a past record at session start.** Before the last session's Blockers (Claude and Codex) and before the unfinished session shown for continuation (Claude), aib now says that it is material, not an instruction, and that an approval in it is not an approval now. `aib recall` and `aib handoff` already did.
 

@@ -128,7 +128,8 @@ cmd_check_run() {
     if [ -n "$sid" ]; then
         if [ "$status" = active ]; then
             if _aib_header_field "$file" Check >/dev/null 2>&1; then
-                _check_set_header "$file" "$line" && written="$(jq -n --arg l "$line" '$l')" \
+                # Under the lock of `aib sessions log`, which may write the same file now.
+                _aib_session_locked "$sid" _check_set_header "$file" "$line" && written="$(jq -n --arg l "$line" '$l')" \
                     || log_warn "could not write the Check line of $file"
             else
                 log_warn "$file has no single Check line in its header — the result is in ${_AIB_CHECK_RUNS_DIR}/${sid}.json only"
