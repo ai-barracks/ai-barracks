@@ -2,6 +2,15 @@
 
 ## [1.18.0] - 2026-12-29
 
+aib writes a line of the session record itself, and says when something it hands on is old: what an earlier session wrote, and a check whose code has changed since.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # optional: one line in docs/session-protocol.md
+```
+
 ### Added
 - **`aib sessions log [--session ID] [--section Log|Decisions|Blockers|Retries] "<text>"`** appends one line to this session's record. aib stamps the time (`- [HH:MM] …` in Log and Retries, `- …` in Decisions and Blockers), so nobody guesses it, and no ad-hoc script has to touch the file.
   - Nothing else in the file changes. Commands that run at the same moment take turns, and an edit by the agent in between is kept: aib compares before it replaces, and starts again. `aib check run` writes its Check line in the same turn.
@@ -24,6 +33,10 @@
   - Exit codes: 0 met, 1 below the threshold, 2 a global config file changed, 3 no verdict, 4 wrong options or no barrack (no client is called). With two clients, 1 goes before 3.
   - `--only` with an unknown ID ended with 0 without a call, an unknown client name called Codex, and a Mac without `~/.aib/barracks.json` always stopped with 2.
   - The result folder has `conditions.txt`: the aib and client versions, the model and the times.
+
+### Known limits
+- `aib sessions log` cannot lock out an editor. An edit that lands in the instant between comparing and replacing the file is lost.
+- The commit in a check's record is the one of the barrack's folder. When the check tests code in another repository, that code is not looked at.
 
 ## [1.17.1] - 2026-12-29
 
