@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.17.1] - 2026-12-29
+
+Fixes only. A Claude conversation now keeps one session file, and never writes into the file of another conversation.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # optional: one line in docs/session-protocol.md
+```
+
+A session that was started by an older aib has no conversation on record. It works as before, so its first compaction still makes a new file; after that it stays in one.
+
+### Fixed
+- **Compaction made a new session file.** The Task, Done and Log stayed in the old one, and the agent went on with an empty one. A subagent whose context was compacted did the same to its parent. Now the same conversation in the same process keeps its file, and is only told where it is, the growth rules, the approval policy and (with `items` on) how to mark lines again. A session already marked `completed` is not reopened: that still starts a new file.
+- **Conversations that share one Claude process wrote into each other's sessions** (`claude rc`). When one ended, another one could be marked `completed` and sealed while it was still running. Events, the end and the cleanup now go by the conversation as well as the process.
+  - `sessions/.live/<id>.status` has two more values: `conversation`, written only by SessionStart, and `superseded_by`, when the same conversation started again after its end was lost.
+  - When aib cannot tell which session an event or an end belongs to, it writes to none. A session left open this way becomes `interrupted` once its process is gone. A wrong seal could not be undone.
+- **An end that arrived twice, or after Claude had died, ended the session in the last row** of SESSIONS.md, whoever that was. An end whose Claude process is gone now closes only a session of its own conversation whose process is gone too.
+- **Sessions that ended at the same moment** (quitting `claude rc` ends all its conversations) could stop each other halfway: some stayed `active`, without a seal, until they were marked `interrupted`.
+- **An event of Claude no longer goes to a Codex session** that was started last in the same barrack, when Claude's own start is not on record.
+- When the start hook is registered twice, both made a session file. Of two that run at the same moment one now gives way; if the second comes a little later, there can still be two files, and the events go to the newer one.
+
+### Known limits
+- `aib items` and CommandCenter still take one process for one conversation, so of several conversations in one process only the latest is shown as running. Their records are right.
+- When a conversation is left and resumed inside the same process, an end of the first session that arrives twice, the second time after the resume, cannot be told from the end of the new one.
+- Two ends of the same session at the very same moment can still both write to it, as before; its seal then reports a change. An event that overlaps the end can leave the session shown as working until its process is gone.
+- When a conversation was resumed in another process and both processes have died, a late end of the first completes the second, which would otherwise become `interrupted`.
+
 ## [1.17.0] - 2026-12-23
 
 A session is not a piece of work: one spans several sessions, and one session holds several. `aib items` reads single lines instead, so that what waits for you, what changed and what is unconfirmed can be seen in one place. It is the base of WatchTower (aibwt), a second app, and experiment E6: off until you turn it on. Design: [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md).

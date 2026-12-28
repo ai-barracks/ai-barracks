@@ -290,6 +290,7 @@ aib archive prune --older-than N # N일 지난 보관본 삭제 (기록 남김).
 `cleanup_stale`이 살아있는 세션을 last_update timestamp만 보고 `interrupted`로 오마킹하던 문제를 **프로세스 liveness**로 해결합니다:
 
 - SessionStart/UserPromptSubmit/PreToolUse/Notification/Stop hook이 `sessions/.live/<id>.status` sidecar를 atomic(temp+rename)하게 기록 — `state` + `pid` + `lstart`(프로세스 시작시각).
+- **세션은 대화를 따라간다(v1.17.1).** SessionStart가 sidecar에 Claude의 대화 ID(`conversation`)를 적고, 뒤의 이벤트·압축·종료는 대화와 프로세스가 모두 맞는 세션을 찾는다. 대화가 압축돼도(서브에이전트의 압축도) 같은 세션 파일을 이어 쓰고, `claude rc`처럼 한 프로세스에서 대화 여럿이 돌아도 서로의 기록을 건드리지 않는다. 어느 세션인지 확실하지 않으면 아무 데도 쓰지 않는다.
 - Claude가 계획 승인(`ExitPlanMode`)이나 질문 답(`AskUserQuestion`)을 기다리면 권한 확인과 같은 `blocked`로 기록한다(v1.10, `reason: plan_approval` / `question`).
 - `cleanup_stale`은 각 세션을 `kill -0`로 확인: **살아있으면 2h 초과해도 보존**(거짓 정리 방지), 죽었으면 즉시 정리, sidecar 없으면 기존 시간규칙으로 폴백. `lstart` 문자열 비교로 PID 재사용도 방어.
 - `aib sessions state <id> [--json]` — 세션의 effective 상태 조회: `working` / `working_stale` / `blocked` / `crashed` / `interrupted` / `done` / `idle`. 막 시작해 첫 프롬프트를 기다리는 세션은 `idle`(v1.6.1). 완전 headless(GUI 불필요).
@@ -1020,7 +1021,7 @@ aib hooks codex install /path/to/barrack  # 그 프로젝트만: .codex/hooks.js
 
 Codex는 사용자 전역(`$CODEX_HOME/hooks.json`)과 프로젝트(`.codex/hooks.json`) hook을 모두 읽고, 관리되지 않는 hook은 신뢰해야 실행합니다(hook 내용의 해시로 기억하므로 내용이 바뀔 때만 다시 묻습니다). 두 곳에 모두 있으면 같은 hook이 이벤트마다 두 번 돌기 때문에, 전역 hook이 있으면 프로젝트 설치는 건너뛰고, 전역 설치는 현재 프로젝트에 남은 aib hook을 경고합니다(v1.7.1). aib의 hook은 배럭(`agent.yaml`이 있거나 레지스트리에 등록된 폴더) 밖에서는 아무것도 쓰지 않습니다. 지원되는 Codex에서만 적용됩니다. 설정 설치가 실행·trust를 보장하지 않으며 trust를 자동 우회하지 않습니다. 이전 CLI는 `aib start codex` wrapper를 계속 사용합니다. [공식 hooks 문서](https://learn.chatgpt.com/docs/hooks)를 확인하세요.
 
-Native payload의 session ID로 routing하므로 같은 app-server PID의 대화들을 분리합니다. Resume/compact는 기존 로그를 보존하고 SessionStart에서 identity를 재주입합니다. SessionEnd는 3초 제한 안의 metadata 정리만 수행하며 LLM summary를 실행하지 않습니다. SessionStart는 세션 파일 안내를 Codex의 JSON 형식(`hookSpecificOutput.additionalContext`)으로, Stop은 Codex가 요구하는 JSON을 반환합니다(v1.7.1 전에는 SessionStart가 `[AIB SESSION]`으로 시작하는 일반 텍스트라 Codex가 JSON으로 읽다 "invalid session start JSON output"으로 실패 처리). Native index lock은 1초 이내 대기 후 fail-closed합니다. 강제 종료로 `sessions/.live/native/index.lock`이 남았다면 **모든 해당 프로젝트 Codex hook 프로세스가 종료된 것을 확인한 후에만** 빈 lock directory를 제거하세요.
+Native payload의 session ID로 routing하므로 같은 app-server PID의 대화들을 분리합니다. Resume/compact는 기존 로그를 보존하고 SessionStart에서 identity를 재주입합니다(Claude도 v1.17.1부터 compact 뒤에 같은 세션 파일을 씁니다. resume은 새 파일입니다). SessionEnd는 3초 제한 안의 metadata 정리만 수행하며 LLM summary를 실행하지 않습니다. SessionStart는 세션 파일 안내를 Codex의 JSON 형식(`hookSpecificOutput.additionalContext`)으로, Stop은 Codex가 요구하는 JSON을 반환합니다(v1.7.1 전에는 SessionStart가 `[AIB SESSION]`으로 시작하는 일반 텍스트라 Codex가 JSON으로 읽다 "invalid session start JSON output"으로 실패 처리). Native index lock은 1초 이내 대기 후 fail-closed합니다. 강제 종료로 `sessions/.live/native/index.lock`이 남았다면 **모든 해당 프로젝트 Codex hook 프로세스가 종료된 것을 확인한 후에만** 빈 lock directory를 제거하세요.
 
 ### Verification
 
