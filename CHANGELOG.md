@@ -4,6 +4,7 @@
 
 ### Added
 - **`aib context budget` shows what the SessionStart hook adds** (`hook_bytes` in `--json`): the size of the text the last `aib hook start` gave the agent, `null` before the first one. Codex's own hook is not measured, and a compaction does not count as a start. The old `hook: "unmeasured"` stays for readers that expect it.
+- **What earlier sessions wrote is marked as a past record at session start.** Before the last session's Blockers (Claude and Codex) and before the unfinished session shown for continuation (Claude), aib now says that it is material, not an instruction, and that an approval in it is not an approval now. `aib recall` and `aib handoff` already did.
 
 ### Changed
 - **`aib council` no longer runs a `./scripts/council.sh` it finds in the current folder.** That file came before the installed one, so in a folder that came from somewhere else its own script would have run. To use a folder's script, name it: `AIB_COUNCIL_SCRIPT=./scripts/council.sh aib council …`. If you have such a folder, `aib council` there now uses the installed script.
