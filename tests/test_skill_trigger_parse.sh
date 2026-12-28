@@ -21,9 +21,9 @@ _eval_council_called codex "$F/codex-none.jsonl" && fail "codex record without c
 _eval_suggested claude "$F/claude-suggest.jsonl" || fail "claude council suggestion not detected"
 _eval_suggested claude "$F/claude-none.jsonl" && fail "claude answer without council detected as a suggestion"
 _eval_suggested codex "$F/codex-none.jsonl" && fail "codex answer without council detected as a suggestion"
-# A call that never ran (bad arguments, unknown model) is a failure, never a pass.
-[ "$(_eval_judge claude learn- "$F/claude-empty.jsonl" | awk '{print $NF}')" = 0 ] || fail "empty claude record judged as pass"
-[ "$(_eval_judge codex council- "$F/codex-failed.jsonl" | awk '{print $NF}')" = 0 ] || fail "failed codex turn judged as pass"
+# A call that never ran (bad arguments, unknown model, a usage limit) is neither a pass nor a miss.
+[ "$(_eval_judge claude learn- "$F/claude-empty.jsonl")" = "x x x x x" ] || fail "empty claude record was judged"
+[ "$(_eval_judge codex council- "$F/codex-failed.jsonl")" = "x x x x x" ] || fail "failed codex turn was judged"
 [ "$(_eval_judge claude learn- "$F/claude-none.jsonl" | awk '{print $NF}')" = 1 ] || fail "completed claude no-skill record not a pass"
 [ "$(_eval_judge codex learn- "$F/codex-none.jsonl" | awk '{print $NF}')" = 1 ] || fail "completed codex no-skill record not a pass"
 # The stub logs "<client>-<case>\t<args>": a call the record cannot show (the agent ran
@@ -65,6 +65,13 @@ echo "$out" | grep -q 'deepen-stray 1/2(>0)' || fail "summary does not count the
 echo "$out" | grep -q 'deep+ 4/4' || fail "summary deep+: $out"
 grep -v $'\tL1\t' "$F/results-stray.tsv" > "$TMPDIR/results-clean.tsv"
 out="$(_eval_summary "$TMPDIR/results-clean.tsv" claude)" || fail "a clean run failed the summary: $out"
+# Failed calls stand beside the score, never in it: no verdict (3), whatever the rest says.
+{ cat "$TMPDIR/results-clean.tsv"; printf 'claude\tL2\tlearn+\tx\tx\tx\tx\tx\nclaude\tL3\tlearn+\t0\t0\t0\t0\t0\n'; } > "$TMPDIR/results-failed.tsv"
+rc=0; out="$(_eval_summary "$TMPDIR/results-failed.tsv" claude)" || rc=$?
+[ "$rc" = 3 ] || fail "a failed call should leave no verdict (exit $rc): $out"
+echo "$out" | grep -q 'learn+ 0/1' && echo "$out" | grep -q '| no verdict: 1 of 8 calls failed$' || fail "failed calls in the summary: $out"
+rc=0; out="$(_eval_summary "$TMPDIR/results-clean.tsv" codex)" || rc=$?
+[ "$rc" = 3 ] && [ "$out" = "codex: | no verdict: no request ran" ] || fail "a client without a row (exit $rc): $out"
 # {d} becomes the client's explicit call, like {x}.
 [ "$(_eval_prompt claude '{d} API p95')" = "/deepen API p95" ] || fail "claude {d}: $(_eval_prompt claude '{d} API p95')"
 [ "$(_eval_prompt codex '{d} API p95')" = '$deepen API p95' ] || fail "codex {d}: $(_eval_prompt codex '{d} API p95')"
