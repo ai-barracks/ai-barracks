@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.17.0"
+AIB_VERSION="1.17.1"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -363,9 +363,9 @@ unregister_barrack() {
 #   file says ended -> drop  (the row is only left over; the file is already final)
 #   alive   -> keep, even past 2h (fixes 변종 E — never reap a live session), except
 #              when that process now maps to another session -> drop. One process
-#              can host sessions in turn (compaction, /clear, `claude rc`), so a live
-#              pid does not prove an older session is still going — nor that it ended,
-#              which is why its file is not rewritten.
+#              can host sessions in turn (/clear) or side by side (`claude rc`), so a
+#              live pid does not prove an older session is still going — nor that it
+#              ended, which is why its file is not rewritten.
 #   dead    -> reap immediately (confident phantom, even if < 2h)
 #   unknown -> legacy time rule (>2h) unless strict mode keeps no-sidecar rows
 _cleanup_verdict() {
@@ -389,9 +389,12 @@ _cleanup_verdict() {
 
 # _session_superseded <sid>: 0 when the process in the session's sidecar now maps
 # (sessions/.live/by-pid, same process incarnation by lstart) to a different session.
-# Missing or unreadable evidence is never a yes.
+# Missing or unreadable evidence is never a yes. Two different conversations may run side
+# by side there: the newer one replaces this one only after 2h without an event (its next
+# prompt brings the row back, _aib_sessions_row_sync).
 _session_superseded() {
-    local sid="$1" f="sessions/.live/${1}.status" pid lstart map msid mlstart
+    local sid="$1" f="sessions/.live/${1}.status" pid lstart map msid mlstart conv mconv ts
+    [ -z "$(_aib_sidecar_field "$sid" superseded_by)" ] || return 0
     pid="$(jq -r '.pid // empty' "$f" 2>/dev/null)" || return 1
     [[ "$pid" =~ ^[0-9]+$ ]] || return 1
     lstart="$(jq -r '.lstart // empty' "$f" 2>/dev/null)" || return 1
@@ -399,7 +402,12 @@ _session_superseded() {
     [ -n "$lstart" ] && [ -f "$map" ] || return 1
     msid="$(jq -r '.session_id // empty' "$map" 2>/dev/null)" || return 1
     mlstart="$(jq -r '.lstart // empty' "$map" 2>/dev/null)" || return 1
-    [ -n "$msid" ] && [ "$msid" != "$sid" ] && [ "$mlstart" = "$lstart" ]
+    [ -n "$msid" ] && [ "$msid" != "$sid" ] && [ "$mlstart" = "$lstart" ] || return 1
+    conv="$(_aib_sidecar_field "$sid" conversation)"
+    mconv="$(_aib_sidecar_field "$msid" conversation)"
+    if [ -z "$conv" ] || [ -z "$mconv" ] || [ "$conv" = "$mconv" ]; then return 0; fi
+    ts="$(jq -r '.ts // empty' "$f" 2>/dev/null)" || return 1
+    [[ "$ts" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - ts )) -gt 7200 ]
 }
 
 # _aib_sessions_row_sync <sid>: the SESSIONS.md row of a running session follows its
@@ -798,13 +806,15 @@ _aib_lstart() {
 # Usage: aib_live_write <session_id> <state> <event> <reason>
 # pid/lstart resolved via anchor walk (override: AIB_LIVE_PID / AIB_LIVE_LSTART).
 # run_id preserved from existing .status unless event==SessionStart or no file.
+# conversation (Claude's own session id) is recorded at SessionStart and only kept after
+# that: a session whose start did not name it is never given one by a later event.
 aib_live_write() {
     local sid="${1:-}" state="${2:-}" event="${3:-}" reason="${4:-null}"
     if [ -z "$sid" ] || [ -z "$state" ] || [ -z "$event" ]; then return 0; fi  # best-effort: never crash a hook
     local client="${AIB_LIVE_CLIENT:-claude}"
     local live_dir="sessions/.live"
     local f="${live_dir}/${sid}.status"
-    local now pid conf lstart comm run_id tmp cwd
+    local now pid conf lstart comm run_id tmp cwd conv=""
     mkdir -p "$live_dir"
     now="$(date +%s)"
     read -r pid conf <<<"$(_aib_anchor_pid "$client")"
@@ -814,8 +824,9 @@ aib_live_write() {
     cwd="$(pwd)"
     if [ "$event" = "SessionStart" ] || [ ! -f "$f" ]; then
         run_id="${now}-${pid}-${RANDOM}"
+        if [ "$event" = "SessionStart" ] && [ "$client" = claude ]; then conv="$(_aib_payload_conversation)"; fi
     else
-        run_id="$(jq -r '.run_id // empty' "$f" 2>/dev/null)"
+        IFS='|' read -r run_id conv <<<"$(jq -r '"\(.run_id // "")|\(.conversation // "")"' "$f" 2>/dev/null)"
         [ -z "$run_id" ] && run_id="${now}-${pid}"
     fi
     tmp="$(mktemp "${live_dir}/.${sid}.XXXXXX")" || return 1
@@ -824,12 +835,13 @@ aib_live_write() {
         --arg sid "$sid" --arg run_id "$run_id" \
         --arg state "$state" --arg event "$event" --arg reason "$reason" \
         --arg source "${client}_hook" --arg confidence "$conf" \
-        --arg lstart "$lstart" --arg comm "$comm" --arg cwd "$cwd" \
+        --arg lstart "$lstart" --arg comm "$comm" --arg cwd "$cwd" --arg conv "$conv" \
         --argjson ts "$now" --argjson pid "$pid" \
         '{version:$version, session_id:$sid, run_id:$run_id, state:$state,
           event:$event, reason:(if $reason=="null" then null else $reason end),
           source:$source, confidence:$confidence, lstart:$lstart, comm:$comm,
-          cwd:$cwd, ts:$ts, pid:$pid}' \
+          cwd:$cwd, ts:$ts, pid:$pid}
+         + (if $conv == "" then {} else {conversation:$conv} end)' \
         > "$tmp" 2>/dev/null
     if jq empty "$tmp" 2>/dev/null; then
         mv "$tmp" "$f"          # atomic on same filesystem
@@ -896,6 +908,138 @@ _aib_pid_to_session() {
     fi
     echo "$stored_sid"
     return 0
+}
+
+# _aib_payload_field <name>: a top-level string of Claude's hook payload ("" without one).
+_aib_payload_field() {
+    [ -n "${_ARCH_PAYLOAD:-}" ] || return 0
+    printf '%s' "$_ARCH_PAYLOAD" | jq -r --arg k "$1" '.[$k] // empty | strings' 2>/dev/null
+}
+
+# _aib_payload_conversation: Claude's session_id, "" when the payload does not name one.
+# A payload cut at the read limit is no JSON; its base fields still stand at the start,
+# before anything the tool or the user wrote.
+_aib_payload_conversation() {
+    local conv head re='"session_id"[[:space:]]*:[[:space:]]*"([^"]+)"'
+    if ! conv="$(_aib_payload_field session_id)"; then
+        conv=""; head="${_ARCH_PAYLOAD:0:2048}"; head="${head%%\"tool_*}"; head="${head%%\"prompt\"*}"
+        if [[ "$head" =~ $re ]]; then conv="${BASH_REMATCH[1]}"; fi
+    fi
+    if [[ "$conv" =~ ^[0-9A-Za-z-]{8,64}$ ]]; then printf '%s\n' "$conv"; fi
+    return 0
+}
+
+# _aib_sidecar_field <sid> <name>: a value its liveness sidecar records, "" when none.
+_aib_sidecar_field() {
+    jq -r --arg k "$2" '.[$k] // empty' "sessions/.live/${1}.status" 2>/dev/null || true
+}
+
+# _aib_supersede_earlier <sid>: this session's conversation has just started again. Its
+# earlier sessions whose end was lost — on this process, or on one that is dead — are
+# marked with superseded_by: only now is it certain which one is newer (IDs of the same
+# second are not in order). Their files are not touched.
+_aib_supersede_earlier() {
+    local sid="$1" conv here f old tmp
+    conv="$(_aib_sidecar_field "$sid" conversation)"
+    [ -n "$conv" ] || return 0
+    here="$(_aib_sidecar_field "$sid" pid)|$(_aib_sidecar_field "$sid" lstart)"
+    while IFS= read -r f; do
+        old="$(basename "$f" .status)"
+        [ "$old" != "$sid" ] && [ "$(_aib_sidecar_field "$old" conversation)" = "$conv" ] || continue
+        [ "$(_aib_sidecar_field "$old" event)" != SessionEnd ] || continue
+        [ "$(_aib_sidecar_field "$old" pid)|$(_aib_sidecar_field "$old" lstart)" = "$here" ] \
+            || [ "$(_session_is_alive "$old")" = dead ] || continue
+        tmp="$(mktemp "sessions/.live/.${old}.XXXXXX")" || return 1
+        if jq --arg by "$sid" '.superseded_by = $by' "$f" > "$tmp" 2>/dev/null; then mv "$tmp" "$f"; else rm -f "$tmp"; fi
+    done < <(grep -lF "\"$conv\"" sessions/.live/*.status 2>/dev/null)
+    return 0
+}
+
+# _aib_conversation_session <conversation>: the session that belongs to it. One process
+# can host several conversations (`claude rc`) and one conversation can be open in two
+# processes (--resume), so both must match. Same three answers as _aib_pid_to_session:
+#   exit 0 + echo sid : recorded and running
+#   exit 1            : not recorded here (caller MAY use the PID map)
+#   exit 2            : recorded, but over (ended, superseded) or not certain which one
+_aib_conversation_session() {
+    local conv="$1" pid conf lstart f row sid at here="" away="" m=0 n=0 over=0
+    read -r pid conf <<<"$(_aib_anchor_pid claude)"
+    lstart="$(_aib_lstart "$pid")"
+    while IFS= read -r f; do
+        row="$(jq -r --arg c "$conv" --arg p "$pid" --arg l "$lstart" 'select(.conversation == $c)
+            | "\(.session_id)|" + (if (.pid | tostring) == $p and .lstart == $l then "here" else "away" end)
+            + (if .event == "SessionEnd" or .superseded_by then " over" else "" end)' "$f" 2>/dev/null)" || continue
+        IFS='|' read -r sid at <<<"$row"
+        case "$at" in
+            here)        here="$sid"; m=$((m + 1)) ;;
+            "here over") over=1 ;;
+            away)        away="$sid"; n=$((n + 1)) ;;
+        esac
+    done < <(grep -lF "\"$conv\"" sessions/.live/*.status 2>/dev/null)
+    if [ "$m" -eq 1 ]; then printf '%s\n' "$here"; return 0; fi
+    [ "$m" -eq 0 ] && [ "$over" -eq 0 ] || return 2
+    # The client process is not among this hook's parents (it died first): the only running
+    # session of the conversation is the one meant. Two are not told apart.
+    [ "$conf" = low ] && [ "$n" -gt 0 ] || return 1
+    [ "$n" -eq 1 ] || return 2
+    printf '%s\n' "$away"
+}
+
+# _aib_not_ours <sid> <conversation>: 0 when a session found without the conversation (PID
+# map, .active, last row) must not be written: its sidecar names another conversation or a
+# newer session of it, or the hook names none while several run on that process.
+_aib_not_ours() {
+    local recorded
+    recorded="$(_aib_sidecar_field "$1" conversation)"
+    [ -n "$recorded" ] || return 1
+    [ -z "$(_aib_sidecar_field "$1" superseded_by)" ] || return 0
+    if [ -n "$2" ]; then [ "$recorded" != "$2" ]; return; fi
+    [ "$(jq -r --slurpfile own "sessions/.live/${1}.status" 'select(.pid == $own[0].pid and .lstart == $own[0].lstart
+            and .event != "SessionEnd") | .conversation // empty' sessions/.live/*.status 2>/dev/null | sort -u | wc -l)" -gt 1 ]
+}
+
+# _aib_hook_session <client> <conversation>: the session this hook call is about, by its
+# conversation first, then by the process. Exit codes as in _aib_pid_to_session.
+_aib_hook_session() {
+    local sid rc=1
+    if [ -n "$2" ]; then
+        rc=0; _aib_conversation_session "$2" || rc=$?
+        [ "$rc" -eq 1 ] || return "$rc"
+    fi
+    sid="$(_aib_pid_to_session "$1")" || return $?
+    if _aib_not_ours "$sid" "$2"; then return 2; fi
+    printf '%s\n' "$sid"
+}
+
+# _aib_compacted_session: the running session when this SessionStart is only a compaction
+# (bug K). Claude fires it again after the conversation was compacted, and after one of its
+# subagents was, with the same conversation id. Anything uncertain — a conversation without
+# a recorded session, an ended file — is not a yes.
+_aib_compacted_session() {
+    [ "$(_aib_payload_field source)" = compact ] || return 1
+    local sid conv
+    conv="$(_aib_payload_conversation)"
+    [ -n "$conv" ] || return 1
+    sid="$(_aib_conversation_session "$conv")" || return 1
+    [ "$(_aib_header_field "sessions/${sid}.md" Status 2>/dev/null)" = active ] || return 1
+    printf '%s\n' "$sid"
+}
+
+# _aib_hook_compacted <sid>: say again what the compaction dropped, and nothing else:
+# no new file, row, .active or map, no state change (a manual /compact may come while the
+# session rests), and no carry-over from earlier sessions.
+_aib_hook_compacted() {
+    local sid="$1"
+    [ -z "${CLAUDE_ENV_FILE:-}" ] || echo "MAP_SESSION_ID=${sid}" >> "$CLAUDE_ENV_FILE"
+    _arch_hook SessionStart "$sid" || true
+    echo "[AIB SESSION] 대화가 압축됐다. 세션 파일은 그대로 sessions/${sid}.md 이다. 새로 만들지 말고 Task·Done·Check와 Log를 읽고 이어서 적는다."
+    echo "[AIB SESSION] 서브에이전트라면 이 파일을 고치지 않는다. 결과는 본 에이전트에게 돌려준다."
+    echo ""
+    _aib_growth_lines .
+    echo ""
+    _aib_policy_line . "$sid"
+    echo ""
+    _aib_items_lines || true
 }
 
 # Remove this PID's mapping, but only if it still points to the given session.
@@ -995,21 +1139,30 @@ cmd_session_state() {
 cmd_hook_event() {
     local client="${1:-claude}" event="${2:-}"
     [ -z "$event" ] && return 0
-    # AIB-002: resolve by PID first so concurrent same-client sessions can't be
-    # mis-routed via the shared .active marker. Fall back to .active ONLY when
-    # there is no PID mapping at all (older / manual sessions). If a map file
-    # exists but is invalid (stale lstart / wrong-client / corrupt), refuse to
-    # fall back — .active may point at a different live session and we'd leak
-    # this event into it.
+    # Claude's payload names the conversation; read it once, here.
+    local conv="" limit=65536
+    if [ "$client" = claude ] && [ ! -t 0 ]; then
+        # 1.10 recall: the request is in the payload (a prompt over 256KB is skipped).
+        if [ "$event" = UserPromptSubmit ] && _aib_recall_enabled; then limit=262144; fi
+        _ARCH_PAYLOAD="$(head -c "$limit")" || true
+        conv="$(_aib_payload_conversation)"
+    fi
+    # AIB-002: resolve by conversation, then by PID, so concurrent same-client sessions
+    # can't be mis-routed via the shared .active marker. Fall back to .active ONLY when
+    # neither is recorded (older / manual sessions). If what is recorded cannot be
+    # used (ended, stale lstart, wrong client, corrupt, another conversation), refuse to
+    # fall back — .active may point at a different live session and we'd leak this
+    # event into it.
     local sid="" map_status=0
-    sid="$(_aib_pid_to_session "$client")" || map_status=$?
+    sid="$(_aib_hook_session "$client" "$conv")" || map_status=$?
     if [ "$map_status" -eq 2 ]; then
-        log_warn "[hook event] PID map for current pid is stale/invalid; ignoring '${event}' (no .active fallback)"
+        log_warn "[hook event] no running session recorded for this conversation or pid; ignoring '${event}' (no .active fallback)"
         return 0
     fi
     if [ -z "$sid" ]; then
         [ -f "sessions/.active" ] || return 0      # no active session: silent no-op
         sid="$(cat sessions/.active 2>/dev/null)"
+        if [ -n "$sid" ] && _aib_not_ours "$sid" "$conv"; then return 0; fi
     fi
     [ -z "$sid" ] && return 0
     local state reason prompt_payload=""
@@ -1017,8 +1170,7 @@ cmd_hook_event() {
         SessionStart)            state=working; reason=session_start ;;
         UserPromptSubmit)
             state=working; reason=prompt_submitted
-            # 1.10 recall: the request is in the payload (a prompt over 256KB is skipped).
-            if [ "$client" = claude ] && [ ! -t 0 ] && _aib_recall_enabled; then prompt_payload="$(head -c 262144)"; fi
+            [ "$limit" = 65536 ] || prompt_payload="${_ARCH_PAYLOAD:-}"
             ;;
         PreToolUse)
             state=working; reason=tool_activity
@@ -1027,10 +1179,9 @@ cmd_hook_event() {
             # neither reaches PermissionRequest reliably. tool_name precedes
             # tool_input, so 64KB is enough; an escaped name inside tool_input
             # ("\"tool_name\"") never matches. PostToolUse/Stop clear it.
-            if [ "$client" = claude ] && [ ! -t 0 ]; then
-                local tool_payload="" tool_re='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
-                tool_payload="$(head -c 65536)" || true
-                if [[ "$tool_payload" =~ $tool_re ]]; then
+            if [ "$client" = claude ]; then
+                local tool_re='"tool_name"[[:space:]]*:[[:space:]]*"([A-Za-z_]+)"'
+                if [[ "${_ARCH_PAYLOAD:-}" =~ $tool_re ]]; then
                     case "${BASH_REMATCH[1]}" in
                         ExitPlanMode)    state=blocked; reason=plan_approval ;;
                         AskUserQuestion) state=blocked; reason=question ;;
@@ -1042,8 +1193,8 @@ cmd_hook_event() {
         PermissionRequest)       state=blocked; reason=approval_required ;;
         Notification)
             # Informational/idle/auth notifications must not look like approvals.
-            local payload="" notification_type=""
-            [ -t 0 ] || payload="$(head -c 65536)"
+            local payload="${_ARCH_PAYLOAD:-}" notification_type=""
+            [ "$client" = claude ] || [ -t 0 ] || payload="$(head -c 65536)"
             notification_type="$(printf '%s' "$payload" | jq -r '.notification_type // empty' 2>/dev/null)" || true
             case "$notification_type" in
                 permission_prompt|elicitation_dialog|elicitation_url_dialog)
@@ -1647,6 +1798,10 @@ cmd_hook_start() {
     local cname
     cname=$(client_name "$client")
     local session_id
+    if [ "$client" = claude ] && session_id="$(_aib_compacted_session)"; then
+        _aib_hook_compacted "$session_id"
+        return 0
+    fi
     session_id=$(make_session_id "$client")
     local started
     started="$(date '+%Y-%m-%d %H:%M')"
@@ -1661,6 +1816,7 @@ cmd_hook_start() {
     # AIB-002: record the PID -> session mapping so hook event/end can route to the
     # right session even when same-client sessions run concurrently.
     _aib_write_pid_map "$session_id" "$client" || true
+    _aib_supersede_earlier "$session_id" || true
     cleanup_stale || true   # cleanup/liveness must never abort session start
 
     # Refresh this barrack's metadata in registry (picks up SOUL.md/wiki changes)
@@ -2183,21 +2339,24 @@ cmd_hook_end() {
     local client="${1:-unknown}"
     [ "$client" = claude ] && _arch_read_payload
 
-    # AIB-002: resolve by PID first so the right concurrent same-client session
-    # gets completed. Fall back to the last `${client}-...` row in SESSIONS.md
-    # ONLY when no PID mapping is recorded (older / manual sessions). If a map
-    # file exists but is invalid (stale lstart / wrong-client / corrupt) we must
-    # NOT fall back — that would let an unrelated session's row get yanked from
-    # SESSIONS.md (or .active cleared) by an end event we can't trust.
-    local session_id="" map_status=0
-    session_id="$(_aib_pid_to_session "$client")" || map_status=$?
+    # AIB-002: resolve by conversation, then by PID, so the right concurrent
+    # same-client session gets completed. Fall back to the last `${client}-...` row in
+    # SESSIONS.md ONLY when neither is recorded (older / manual sessions). If what is
+    # recorded cannot be used (already ended, stale lstart, wrong client, corrupt,
+    # another conversation) we must NOT fall back — that would let an unrelated
+    # session's row get yanked from SESSIONS.md (or .active cleared) by an end event we
+    # can't trust.
+    local session_id="" map_status=0 conv=""
+    [ "$client" != claude ] || conv="$(_aib_payload_conversation)"
+    session_id="$(_aib_hook_session "$client" "$conv")" || map_status=$?
     if [ "$map_status" -eq 2 ]; then
-        log_warn "[hook end] PID map for current pid is stale/invalid; ignoring end (no SESSIONS.md/.active fallback)"
+        log_warn "[hook end] no running session recorded for this conversation or pid; ignoring end (no SESSIONS.md/.active fallback)"
         [ "$client" = claude ] && { _arch_hook SessionEnd "" || true; }
         return 0
     fi
     if [ -z "$session_id" ]; then
         session_id=$(grep "^| ${client}-" "SESSIONS.md" 2>/dev/null | tail -1 | awk -F'|' '{print $2}' | tr -d ' ' || true)
+        if [ -n "$session_id" ] && _aib_not_ours "$session_id" "$conv"; then session_id=""; fi
     fi
 
     # Transcript archive first (runs once): the worker is detached and never touches the

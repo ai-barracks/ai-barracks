@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.17.1] - Unreleased
+
+Fixes only. A Claude conversation now keeps one session file, and never writes into the file of another conversation.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # optional: one line in docs/session-protocol.md
+```
+
+A session that was started by an older aib has no conversation on record. It works as before, so its first compaction still makes a new file; after that it stays in one.
+
+### Fixed
+- **Compaction made a new session file.** The Task, Done and Log stayed in the old one, and the agent went on with an empty one. A subagent whose context was compacted did the same to its parent. Now the same conversation in the same process keeps its file, and is only told where it is, the growth rules and the approval policy again. A session already marked `completed` is not reopened: that still starts a new file.
+- **Conversations that share one Claude process wrote into each other's sessions** (`claude rc`). When one ended, another one could be marked `completed` and sealed while it was still running. Events, the end and the cleanup now go by the conversation as well as the process.
+  - `sessions/.live/<id>.status` has two more values: `conversation`, written only by SessionStart, and `superseded_by`, when the same conversation started again after its end was lost.
+  - When aib cannot tell which session an event or an end belongs to, it writes to none. A session left open this way becomes `interrupted` once its process is gone. A wrong seal could not be undone.
+- **An end that arrived twice, or after Claude had died, ended the session in the last row** of SESSIONS.md, whoever that was.
+
+### Known limits
+- `aib items` and CommandCenter still take one process for one conversation, so of several conversations in one process only the latest is shown as running. Their records are right.
+
 ## [1.17.0] - 2026-12-23
 
 A session is not a piece of work: one spans several sessions, and one session holds several. `aib items` reads single lines instead, so that what waits for you, what changed and what is unconfirmed can be seen in one place. It is the base of WatchTower (aibwt), a second app, and experiment E6: off until you turn it on. Design: [docs/rfcs/v1.17-items.md](docs/rfcs/v1.17-items.md).
