@@ -468,6 +468,27 @@ _aib_index_swap() {
     mv "$1" SESSIONS.md
 }
 
+# _aib_rows_drop <sid>...: take these rows out of SESSIONS.md. Several hooks may do so at
+# the same moment (quitting `claude rc` ends all its conversations), so each works on a copy
+# of its own and is done only when a fresh look finds none of the rows. Never fails: a row
+# that stays behind goes at the next cleanup.
+_aib_rows_drop() {
+    local snap tmp tries=0
+    [ -f SESSIONS.md ] && [ "$#" -gt 0 ] || return 0
+    while [ "$tries" -lt 20 ]; do
+        tries=$((tries + 1))
+        snap="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || return 0
+        tmp="$(mktemp "SESSIONS.md.XXXXXX" 2>/dev/null)" || { rm -f "$snap"; return 0; }
+        if cp -p SESSIONS.md "$snap" 2>/dev/null && cp -p SESSIONS.md "$tmp" 2>/dev/null \
+            && IDS=" $* " awk '!(/^\| / && index(ENVIRON["IDS"], " " $2 " "))' "$snap" > "$tmp" 2>/dev/null; then
+            if cmp -s "$tmp" "$snap"; then rm -f "$snap" "$tmp"; return 0; fi
+            _aib_index_swap "$tmp" "$snap" 2>/dev/null || true
+        fi
+        rm -f "$snap" "$tmp"
+    done
+    return 0
+}
+
 cleanup_stale() {
     [ ! -f "SESSIONS.md" ] && return 0
     local now_epoch year stale_ids=""
@@ -487,13 +508,8 @@ cleanup_stale() {
 
     # Remove reaped entries
     if [ -n "$stale_ids" ]; then
-        local tmp="SESSIONS.md.tmp"
-        cp "SESSIONS.md" "$tmp"
-        for sid in $stale_ids; do
-            grep -v "^| ${sid} " "$tmp" > "${tmp}.2" 2>/dev/null || true
-            mv "${tmp}.2" "$tmp"
-        done
-        mv "$tmp" "SESSIONS.md"
+        # shellcheck disable=SC2086  # a list of ids
+        _aib_rows_drop $stale_ids
         log_info "Cleaned stale (dead/timed-out) sessions:${stale_ids}"
     fi
 
@@ -941,14 +957,20 @@ _aib_sidecar_field() {
 # earlier sessions whose end was lost — on this process, or on one that is dead — are
 # marked with superseded_by: only now is it certain which one is newer (IDs of the same
 # second are not in order). Their files are not touched. Two starts that overlap take
-# turns, and the one already marked marks nobody, so exactly one goes on.
+# turns, and the one already marked marks nobody, so exactly one goes on. One that does not
+# get its turn marks nobody either: two open sessions are not written, a wrong mark stays.
 _aib_supersede_earlier() {
     local sid="$1" conv here f old tmp lock try
     conv="$(_aib_sidecar_field "$sid" conversation)"
     [ -n "$conv" ] || return 0
     lock="sessions/.live/.start-${conv}"
-    # After a second the lock was left by a hook that was killed.
-    for try in 1 2 3 4 5 6 7 8 9 10; do mkdir "$lock" 2>/dev/null && break; sleep 0.1; done
+    # A hook that was killed left its lock behind: nobody holds one for a minute.
+    [ -z "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$lock" 2>/dev/null || true
+    for try in 1 2 3 4 5 6 7 8 9 10 last; do
+        mkdir "$lock" 2>/dev/null && break
+        [ "$try" != last ] || return 0
+        sleep 0.1
+    done
     here="$(_aib_sidecar_field "$sid" pid)|$(_aib_sidecar_field "$sid" lstart)"
     [ -n "$(_aib_sidecar_field "$sid" superseded_by)" ] || while IFS= read -r f; do
         old="$(basename "$f" .status)"
@@ -999,18 +1021,20 @@ _aib_conversation_session() {
 # _aib_not_ours <sid> <conversation>: 0 when a Claude session found without the conversation
 # (PID map, .active, last row) must not be written: its sidecar names another process,
 # another conversation or a newer session of it, or the hook names none while several run
-# on that process. Taken as before: a session without a sidecar, and one whose start named
-# no conversation when its process is gone.
+# on that process. So must another client's session, and one whose sidecar cannot be read.
+# Taken as before: a session without a sidecar, and one whose start named no conversation
+# when its process is gone.
 _aib_not_ours() {
     local own="sessions/.live/${1}.status" recorded owner pid conf f
+    case "$1" in codex-*|gemini-*) return 0 ;; esac
     [ -f "$own" ] || return 1
     [ -z "$(_aib_sidecar_field "$1" superseded_by)" ] || return 0
-    owner="$(jq -r '"\(.pid)|\(.lstart // "")"' "$own" 2>/dev/null)" || return 0
+    owner="$(jq -er '"\(.pid // empty)|\(.lstart // "")"' "$own" 2>/dev/null)" || return 0
     recorded="$(_aib_sidecar_field "$1" conversation)"
     read -r pid conf <<<"$(_aib_anchor_pid claude)"
     if [ "$conf" != high ] || [ "$owner" != "${pid}|$(_aib_lstart "$pid")" ]; then
         [ "$(_session_is_alive "$1")" != alive ] || return 0
-        [ "$conf" = low ] || [ -z "$recorded" ] || return 0
+        [ -z "$recorded" ] || { [ "$conf" = low ] && [ -n "$2" ]; } || return 0
     fi
     [ -n "$recorded" ] || return 1
     if [ -n "$2" ]; then [ "$recorded" != "$2" ]; return; fi
@@ -1842,6 +1866,9 @@ cmd_hook_start() {
     # right session even when same-client sessions run concurrently.
     _aib_write_pid_map "$session_id" "$client" || true
     _aib_supersede_earlier "$session_id" || true
+    # Another start of this conversation came at the same moment and goes on (the hook is
+    # registered twice): that one makes the file and says where it is.
+    [ -z "$(_aib_sidecar_field "$session_id" superseded_by)" ] || return 0
     cleanup_stale || true   # cleanup/liveness must never abort session start
 
     # Refresh this barrack's metadata in registry (picks up SOUL.md/wiki changes)
@@ -2395,9 +2422,7 @@ cmd_hook_end() {
     fi
 
     # Remove from SESSIONS.md
-    local tmp="SESSIONS.md.tmp"
-    grep -v "^| ${session_id} " "SESSIONS.md" > "$tmp" 2>/dev/null || true
-    mv "$tmp" "SESSIONS.md"
+    _aib_rows_drop "$session_id"
     # Only clear .active if it actually points to the session ending now;
     # otherwise we'd strip another concurrent session's marker.
     if [ -f "sessions/.active" ]; then
@@ -2676,11 +2701,7 @@ cmd_start() {
         local ctx_file="sessions/${session_id}.md" raw_file="sessions/${session_id}.raw"
 
         # 1. Unregister from SESSIONS.md
-        if [ -f "SESSIONS.md" ]; then
-            local tmp="SESSIONS.md.tmp"
-            grep -v "^| ${session_id} " "SESSIONS.md" > "$tmp" 2>/dev/null || true
-            mv "$tmp" "SESSIONS.md"
-        fi
+        _aib_rows_drop "$session_id"
         if [ "$(_active_session_id)" = "$session_id" ]; then
             rm -f "sessions/.active"
         fi

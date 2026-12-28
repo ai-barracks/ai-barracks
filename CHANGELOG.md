@@ -19,11 +19,15 @@ A session that was started by an older aib has no conversation on record. It wor
   - `sessions/.live/<id>.status` has two more values: `conversation`, written only by SessionStart, and `superseded_by`, when the same conversation started again after its end was lost.
   - When aib cannot tell which session an event or an end belongs to, it writes to none. A session left open this way becomes `interrupted` once its process is gone. A wrong seal could not be undone.
 - **An end that arrived twice, or after Claude had died, ended the session in the last row** of SESSIONS.md, whoever that was. An end whose Claude process is gone now closes only a session of its own conversation whose process is gone too.
+- **Sessions that ended at the same moment** (quitting `claude rc` ends all its conversations) could stop each other halfway: some stayed `active`, without a seal, until they were marked `interrupted`.
+- **An event of Claude no longer goes to a Codex session** that was started last in the same barrack, when Claude's own start is not on record.
+- When the start hook is registered twice, both used to make a session file. Now one of them gives way.
 
 ### Known limits
 - `aib items` and CommandCenter still take one process for one conversation, so of several conversations in one process only the latest is shown as running. Their records are right.
 - When a conversation is left and resumed inside the same process, an end of the first session that arrives twice, the second time after the resume, cannot be told from the end of the new one.
-- Two ends of the same session at the very same moment can still both write to it, as before; its seal then reports a change.
+- Two ends of the same session at the very same moment can still both write to it, as before; its seal then reports a change. An event that overlaps the end can leave the session shown as working until its process is gone.
+- When a conversation was resumed in another process and both processes have died, a late end of the first completes the second, which would otherwise become `interrupted`.
 
 ## [1.17.0] - 2026-12-23
 

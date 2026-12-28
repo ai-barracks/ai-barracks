@@ -154,6 +154,21 @@ check "an orphan end finds its conversation, not the last row" "$(status "$a") $
 orphan cccccccc-3333-4333-8333-333333333333
 check "an orphan end of an unknown conversation ends nobody" "$(status "$b") $(row "$b")" "active 1"
 
+orphan_blank() { ( _aib_anchor_pid() { echo "1 low"; }; _ARCH_END_DONE=""; cmd_hook_end claude </dev/null ) >/dev/null 2>&1; }
+kill "$R" 2>/dev/null; sleep 600 & R=$!
+barrack orphan-blank
+AIB_LIVE_PID="$R" start "$B" startup; b="$SID"; kill "$R"; wait "$R" 2>/dev/null
+orphan_blank
+check "an orphan end that names no conversation is not taken for the last one" "$(status "$b") $(sealed "$b")" "active no"
+barrack empty-sidecar
+start "$B" startup; b="$SID"; : > "sessions/.live/$b.status"
+orphan cccccccc-3333-4333-8333-333333333333
+check "an empty sidecar does not make a session anybody's" "$(status "$b") $(row "$b")" "active 1"
+barrack codex-active
+mkdir -p sessions/.live; echo codex-20261229-000000-11111111 > sessions/.active
+event "$A" Stop
+check "an event of Claude does not claim a Codex session" "$(ls sessions/.live | grep -c codex)" "0"
+
 # 9. Sessions an older aib started have no conversation: by process, as before …
 barrack old
 start "$A" startup; a="$SID"; edit_status "$a" 'del(.conversation)'
@@ -216,5 +231,33 @@ for s in one two; do payload "$A" SessionStart compact > in; _ARCH_PAYLOAD="$(ca
 _aib_supersede_earlier claude-one; _aib_supersede_earlier claude-two
 check "of two overlapping starts exactly one goes on" "$(_aib_conversation_session "$A")" "claude-one"
 _ARCH_PAYLOAD=""
+# The same for real: the hook is registered twice, both start at once.
+barrack two-hooks
+for s in 1 2 3; do payload "$A" SessionStart startup | "$AIB_BIN" hook start claude > "$TMP/out-$s" 2>/dev/null & pids[$s]=$!; done
+wait "${pids[1]}" "${pids[2]}" "${pids[3]}"
+one="$(_aib_conversation_session "$A")"
+check "of hooks that start one conversation together, the one that goes on has its file and row and is named" \
+    "$(ls "sessions/$one.md" 2>/dev/null) $(row "$one") $(cat "$TMP"/out-[123] | grep -c "Your session file: sessions/$one.md")" "sessions/$one.md 1 1"
+barrack gave-way
+( _aib_supersede_earlier() { edit_status "$1" '.superseded_by = "claude-x"'; }; payload "$A" SessionStart startup | cmd_hook_start claude ) > "$TMP/out" 2>/dev/null
+check "the one that gave way makes no file, no row and says nothing" "$(files) $(grep -c '^| claude-' SESSIONS.md) $(wc -c < "$TMP/out" | tr -d ' ')" "0 0 0"
+# A lock that is held is waited for, not passed; one left by a killed hook is taken over.
+barrack held-lock
+start "$A" startup; a="$SID"; edit_status "$a" '.session_id = "claude-old"'; mv "sessions/.live/$a.status" sessions/.live/claude-old.status
+_ARCH_PAYLOAD="$(payload "$A" SessionStart startup)"; aib_live_write claude-new working SessionStart session_start; _ARCH_PAYLOAD=""
+mkdir "sessions/.live/.start-$A"; _aib_supersede_earlier claude-new
+check "a start that did not get its turn marks nobody and leaves the lock" "$(_aib_sidecar_field claude-old superseded_by)$([ -d "sessions/.live/.start-$A" ] && echo held)" "held"
+touch -t 202601010000 "sessions/.live/.start-$A"; _aib_supersede_earlier claude-new
+check "an old lock is no turn" "$(_aib_sidecar_field claude-old superseded_by) $(ls -d sessions/.live/.start-* 2>/dev/null | wc -l | tr -d ' ')" "claude-new 0"
+# `claude rc` quits: all its conversations end at the same moment.
+barrack all-end
+ids=()
+for n in 1 2 3 4 5 6 7 8; do start "${n}${n}${n}${n}${n}${n}${n}${n}-1111-4111-8111-111111111111" startup; ids+=("$SID"); done
+pids=()
+for n in 1 2 3 4 5 6 7 8; do finish "${n}${n}${n}${n}${n}${n}${n}${n}-1111-4111-8111-111111111111" & pids+=($!); done
+wait "${pids[@]}"
+(cleanup_stale) >/dev/null 2>&1   # a row another end wrote back goes here
+done_n=0; for s in "${ids[@]}"; do [ "$(status "$s") $(sealed "$s") $(row "$s")" = "completed yes 0" ] && done_n=$((done_n + 1)); done
+check "conversations that end together are all completed, sealed and off the index" "$done_n $(ls SESSIONS.md* | tr '\n' ' ')" "8 SESSIONS.md "
 
 exit "$FAILED"
