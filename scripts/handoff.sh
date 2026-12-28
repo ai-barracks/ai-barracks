@@ -102,6 +102,14 @@ _handoff_rank() {
     printf '%s\n' "$out"
 }
 
+# _handoff_check_note <sid> <summary_json>: the summary, whose Check says so when the code
+# has changed since aib ran that check (1.18). The record itself is not touched.
+_handoff_check_note() {
+    local note=""
+    if declare -F _check_run_note >/dev/null; then note="$(_check_run_note "$1" "$(jq -r '.check // ""' <<<"$2")")" || note=""; fi
+    jq -c --arg n "$note" 'if $n == "" then . else .check += " (aib check run: \($n))" end' <<<"$2"
+}
+
 _HANDOFF_PREVIEW_JQ='
 def ts: "2000-01-01T00:00:00Z";
 ($r.groups | map(.items |= map(. + {render_bytes: ((item_line + "\n") | utf8bytelength)}))) as $g
@@ -125,6 +133,7 @@ _handoff_preview_json() {
     bytes=$(wc -c < "$copy" | tr -d ' '); sha=$(_handoff_sha "$copy")
     rm -f "$copy"
     [ "$rc" = 0 ] || { log_err "handoff: cannot summarize $src"; return 3; }
+    summary=$(_handoff_check_note "$sid" "$summary") || return 3
     [ "$given" = 1 ] || query=$(_handoff_default_query "$summary")
     rank=$(_handoff_rank "$query" "$src" "$limit") || { rc=$?; return "$rc"; }
     pid="$(date +%Y%m%d-%H%M%S)-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"

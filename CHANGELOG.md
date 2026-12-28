@@ -7,6 +7,11 @@
   - Nothing else in the file changes. Commands that run at the same moment take turns, and an edit by the agent in between is kept: aib compares before it replaces, and starts again. `aib check run` writes its Check line in the same turn.
   - The session is `--session`, else `MAP_SESSION_ID`, else the one of the Claude or Codex process that runs the command. When that is not certain, nothing is written and the error asks for `--session`. That is so for two conversations in one Claude process without a conversation ID, and for a `MAP_SESSION_ID` of another client.
   - An ended (`completed`, `interrupted`) or sealed session is refused. So is a text that opens a code block or a comment, because it would hide the lines after it.
+- **A check says which code it ran on, and a handoff says when that code has changed since.** `aib check run` keeps `git: {head, dirty}` in its record: the commit and whether there were uncommitted changes, taken just before the command. It is `null` outside a repository.
+  - `sessions/` and `SESSIONS.md` do not count, or every session would be dirty. Neither do changes outside the barrack's folder.
+  - `aib handoff` adds `(aib check run: 확인한 뒤 코드가 바뀜)` to the Check it hands over. The session file stays as it is.
+  - If the check ran on uncommitted changes, a commit after it may be just those. Then the handoff says only that there is a new commit.
+  - Records of older versions have no `git`, and nothing is said about them.
 - **`aib context budget` shows what the SessionStart hook adds** (`hook_bytes` in `--json`): the size of the text the last `aib hook start` gave the agent, `null` before the first one. Codex's own hook is not measured, and a compaction does not count as a start. The old `hook: "unmeasured"` stays for readers that expect it.
 - **What earlier sessions wrote is marked as a past record at session start.** Before the last session's Blockers (Claude and Codex) and before the unfinished session shown for continuation (Claude), aib now says that it is material, not an instruction, and that an approval in it is not an approval now. `aib recall` and `aib handoff` already did.
 

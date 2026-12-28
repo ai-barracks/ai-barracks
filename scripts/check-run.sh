@@ -65,8 +65,45 @@ _check_set_header() {
         || { rm -f "$tmp"; return 1; }
 }
 
+# --- Which code (1.18) --------------------------------------------------------------
+# What aib and the agent write in every session; no check is about these.
+_AIB_CHECK_NOT_CODE=(':(exclude)sessions' ':(exclude)SESSIONS.md')
+
+# _check_git: {head, dirty} of this barrack's folder; null outside a repository, before the
+# first commit, or when git cannot say. Changes elsewhere in the repository do not count.
+_check_git() {
+    local head open dirty=false
+    head="$(git rev-parse -q --verify HEAD 2>/dev/null)" \
+        && open="$(git --no-optional-locks status --porcelain --untracked-files=normal -- . "${_AIB_CHECK_NOT_CODE[@]}" 2>/dev/null)" \
+        || { echo null; return 0; }
+    [ -z "$open" ] || dirty=true
+    printf '{"head":"%s","dirty":%s}\n' "$head" "$dirty"
+}
+
+# _check_same_code <commit> [commit]: 0 when the barrack's files are the same in both, or in
+# the commit and the folder as it is now.
+_check_same_code() {
+    git --no-optional-locks diff --quiet --no-ext-diff --no-textconv "$@" -- . "${_AIB_CHECK_NOT_CODE[@]}" 2>/dev/null
+}
+
+# _check_run_note <sid> <Check text>: what to add when the code has changed since aib ran the
+# check that the text reports; nothing when it has not, or when that is not known (a record
+# of aib 1.17 or older). A check on uncommitted changes may be followed by the commit of
+# just those, so then only the new commit is said, not that the code is another one.
+_check_run_note() {
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty=""
+    [[ "$2" == *"aib check run"* ]] && [ -f "$rec" ] && [ ! -L "$rec" ] || return 0
+    read -r head dirty <<<"$(jq -r 'select(.check_line != null and .git != null) | "\(.git.head) \(.git.dirty)"' "$rec" 2>/dev/null)" || return 0
+    [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] && git rev-parse -q --verify HEAD >/dev/null 2>&1 || return 0
+    if [ "$dirty" = false ]; then
+        _check_same_code "$head" || echo "확인한 뒤 코드가 바뀜"
+    else
+        _check_same_code "$head" HEAD || echo "확인한 뒤 새 커밋이 있음, 확인할 때는 커밋하지 않은 변경이 있었음"
+    fi
+}
+
 cmd_check_run() {
-    local sid="${AIB_WRAPPER_SESSION_ID:-}" tout="${AIB_CHECK_TIMEOUT:-600}" json=false cmd="" source="agent.yaml"
+    local git_state sid="${AIB_WRAPPER_SESSION_ID:-}" tout="${AIB_CHECK_TIMEOUT:-600}" json=false cmd="" source="agent.yaml"
     local file="" status="" scratch out mark rc=0 t0 t1 secs result tail line="" written=null rec tmp label q a
     # Under a shared Codex server the variable may name another session (1.16.0): ask by the
     # Codex session. Only then: other clients inherit CODEX_SESSION_ID from a Codex shell.
@@ -108,6 +145,7 @@ cmd_check_run() {
     scratch="$(mktemp -d)" || return 2
     out="$scratch/out"; mark="$scratch/timedout"
     [ "$json" = true ] || log_info "확인 명령 (${source}): ${cmd}"
+    git_state="$(_check_git)"   # before the command: what it makes is not what it checked
     t0="$(perl -MTime::HiRes=time -e 'printf "%.3f", time')"
     _check_runner "$tout" "$out" "$mark" "$cmd" || rc=$?
     t1="$(perl -MTime::HiRes=time -e 'printf "%.3f", time')"
@@ -140,18 +178,18 @@ cmd_check_run() {
         tmp="$(mktemp "$_AIB_CHECK_RUNS_DIR/.${sid}.XXXXXX")" || return 2
         jq -n --arg sid "$sid" --arg cmd "$cmd" --arg src "$source" --arg res "$result" --argjson exit "$rc" \
             --argjson secs "$secs" --argjson tout "$tout" --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg tail "$tail" \
-            --argjson line "$written" \
+            --argjson line "$written" --argjson git "$git_state" \
             '{schema: 1, session_id: $sid, command: $cmd, source: $src, result: $res,
               exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout, at: $at,
-              tail: $tail, check_line: $line}' > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 2; }
+              tail: $tail, check_line: $line, git: $git}' > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 2; }
     fi
 
     if $json; then
         if [ -n "$sid" ]; then jq -c . "$rec"
         else jq -cn --arg cmd "$cmd" --arg src "$source" --arg res "$result" --argjson exit "$rc" --argjson secs "$secs" \
-                --argjson tout "$tout" --arg tail "$tail" \
+                --argjson tout "$tout" --arg tail "$tail" --argjson git "$git_state" \
                 '{schema: 1, session_id: null, command: $cmd, source: $src, result: $res,
-                  exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout, tail: $tail, check_line: null}'
+                  exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout, tail: $tail, check_line: null, git: $git}'
         fi
     else
         [ -z "$tail" ] || { echo "--- 출력 끝 ---"; printf '%s\n' "$tail"; echo "---"; }
