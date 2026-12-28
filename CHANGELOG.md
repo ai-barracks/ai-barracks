@@ -22,6 +22,7 @@ aib sync                                  # optional: one line in docs/session-p
   - If the check ran on uncommitted changes, a commit after it may be just those. Then the handoff says only that there is a new commit.
   - Records of older versions have no `git`, and nothing is said about them.
 - **`aib context budget` shows what the SessionStart hook adds** (`hook_bytes` in `--json`): the size of the text the last `aib hook start` gave the agent, `null` before the first one. Codex's own hook is not measured, and a compaction does not count as a start. The old `hook: "unmeasured"` stays for readers that expect it.
+- **`aib context budget` has a ceiling for `wiki/Index.md`**, which every session reads: 16384 bytes, half the one for RULES.md (`AIB_INDEX_MAX_BYTES`). Over it, it says by how much and to move long history into the topic files; it also counts the rows over 600 bytes (`index_budget` in `--json`). It only warns. `aib wiki lint` and `aib sync` do not look at it.
 - **What earlier sessions wrote is marked as a past record at session start.** Before the last session's Blockers (Claude and Codex) and before the unfinished session shown for continuation (Claude), aib now says that it is material, not an instruction, and that an approval in it is not an approval now. `aib recall` and `aib handoff` already did.
 
 ### Changed

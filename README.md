@@ -69,7 +69,7 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 | 기능 | 설명 |
 |------|------|
 | 🔄 **Cross-CLI Handoff** | Claude/Codex가 같은 배럭을 공유. 이어받을 때 이전 세션 요약과 **같은 배럭의 관련 근거**(다른 시점의 결정·실패·반례)를 골라 넘김 (`aib handoff`, v1.7) |
-| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7). RULES.md 상한(기본 32KB)을 넘으면 검토가 가장 오래된 규칙부터 은퇴 후보로 보여 줌 (v1.8) |
+| 🧹 **Context Diet** | 매 세션 읽는 파일 크기를 보여 주고(`aib context budget`), 새 규칙은 비슷한 기존 규칙과 먼저 대조(`aib rules check`) — 지식이 쌓여도 시작 비용이 불어나지 않게 (v1.7). RULES.md 상한(기본 32KB)을 넘으면 검토가 가장 오래된 규칙부터 은퇴 후보로 보여 줌 (v1.8). wiki/Index.md도 상한(기본 16KB)과 600바이트를 넘는 행을 알림 (v1.18) |
 | ✅ **Done·Check** | 세션마다 끝의 정의(Done)와 확인 방법·결과(Check)를 두 줄로 — 결과가 없으면 `CHECK_MISSING` 경고(차단 안 함). 결과는 자기 신고라 증거 요지를 함께 적음 (v1.8) |
 | 🧭 **작업 방식** | 배럭을 만들 때 정한 목적·완료 기준·실행 전 승인이 Claude·Codex 어느 쪽이 와도 매 세션 이어짐 — "새 작업을 받을 때" 6단계, `[AIB POLICY]`, `approval: all`이면 Claude는 plan mode (v1.9) |
 | 🔁 **반복 교정 → 규칙** | 서로 다른 두 세션에서 받은 같은 취지의 교정이 규칙 후보가 되고, 사용자가 근거를 보고 채택 (`aib rules candidates\|adopt\|dismiss`, `[AIB REPEAT]`, v1.9) |
@@ -700,7 +700,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
 | `aib items [--days N] [--json]` / `aib items --all --json` | 사용자가 정할 것·달라진 결과·확인하지 못한 것: 세션 기록에서 표식이 있는 줄만 모음 (v1.17 실험) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
-| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). 마지막 `aib hook start`가 넣은 글의 크기 `hook_bytes`(Codex의 hook은 재지 않음, v1.18). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
+| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). 마지막 `aib hook start`가 넣은 글의 크기 `hook_bytes`(Codex의 hook은 재지 않음, v1.18). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8). wiki/Index.md 상한(`AIB_INDEX_MAX_BYTES`, 기본 16384)과 600바이트를 넘는 행 수, 경고만 (v1.18) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |
@@ -850,7 +850,7 @@ CommandCenter 1.x(xterm.js) 내장 터미널에서 보고된 문제입니다. Co
 
 Wiki도 마찬가지. Index만 항상 로드하고 토픽은 on-demand. **세션 시작 토큰 풋프린트를 최소화하는 것**이 설계 원칙입니다.
 
-다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다. RULES.md가 상한을 넘으면 새 규칙 하나를 넣을 때 은퇴할 규칙 하나를 함께 검토합니다. 은퇴는 사람이 하고, 원문은 `RULES.archive.md`로 옮겨 사유를 한 줄 붙입니다. 다시 본 규칙에는 `(검토 YYYY-MM-DD)`를 달아 순서를 뒤로 보냅니다. 자동 기한(예: 90일)은 두지 않습니다.
+다만 Index와 RULES도 자라면 그 자체가 시작 비용이 됩니다. `aib context budget`으로 크기를 보고, 규칙을 넣기 전에 `aib rules check`로 비슷한 항목과 합칩니다. RULES.md가 상한을 넘으면 새 규칙 하나를 넣을 때 은퇴할 규칙 하나를 함께 검토합니다. 은퇴는 사람이 하고, 원문은 `RULES.archive.md`로 옮겨 사유를 한 줄 붙입니다. 다시 본 규칙에는 `(검토 YYYY-MM-DD)`를 달아 순서를 뒤로 보냅니다. wiki/Index.md가 상한을 넘으면 긴 이력은 토픽으로 옮기고 행은 600바이트 안으로 줄입니다(v1.18, 경고만 하고 막지 않음). 자동 기한(예: 90일)은 두지 않습니다.
 
 ### 3. 특정 CLI에 묶이지 않는다
 

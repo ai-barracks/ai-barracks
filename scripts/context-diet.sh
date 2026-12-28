@@ -85,14 +85,19 @@ _budget_over() {
     _md_bullets "$1" | awk -F "$_AIB_TAB" -v lim="$2" '$2 + 0 > lim + 0 { n++ } END { print n + 0 }'
 }
 
-# _budget_top_rows <file> <n>: [{line, bytes, topic}] of the longest table rows (header and separator skipped).
-_budget_top_rows() {
-    [ -f "$1" ] || { echo '[]'; return 0; }
+# _md_rows <file>: "<bytes>\t<line>\t<first cell>" for each table row (header and separator skipped).
+_md_rows() {
     LC_ALL=C awk '
         /^\|/ { rows++
                 if (rows == 1 || $0 ~ /^\|[ :|-]+$/) next
                 split($0, col, "|"); t = col[2]; gsub(/^ +| +$/, "", t)
-                printf "%d\t%d\t%s\n", length($0), NR, t }' "$1" | sort -t "$_AIB_TAB" -k1,1nr -k2,2n | _first_n "$2" \
+                printf "%d\t%d\t%s\n", length($0), NR, t }' "$1"
+}
+
+# _budget_top_rows <file> <n>: [{line, bytes, topic}] of the longest table rows.
+_budget_top_rows() {
+    [ -f "$1" ] || { echo '[]'; return 0; }
+    _md_rows "$1" | sort -t "$_AIB_TAB" -k1,1nr -k2,2n | _first_n "$2" \
         | jq -R -s -c 'split("\n") | map(select(length>0) | split("\t") | {line:(.[1]|tonumber), bytes:(.[0]|tonumber), topic:.[2]})'
 }
 
@@ -137,19 +142,39 @@ _rules_budget_json() {
         '{bytes: $b, max: $m, over: ($b > $m), oldest: $o}'
 }
 
+# --- wiki/Index.md ceiling (1.18) -------------------------------------------------
+# Every session reads the Index too, and it grows by the history kept in its rows. Half
+# the RULES.md ceiling. `aib context budget` says so and that is all: nothing is stopped,
+# and `aib wiki lint` does not count it (some barracks use lint as their check command).
+_AIB_INDEX_MAX_BYTES_DEFAULT=16384
+_AIB_INDEX_ROW_BYTES=600
+
+# _index_budget_json: {bytes, max, over, rows_over_600} for ./wiki/Index.md.
+_index_budget_json() {
+    local f=wiki/Index.md bytes=0 rows=0 max="${AIB_INDEX_MAX_BYTES:-$_AIB_INDEX_MAX_BYTES_DEFAULT}"
+    [[ "$max" =~ ^[0-9]+$ ]] || max="$_AIB_INDEX_MAX_BYTES_DEFAULT"
+    if [ -f "$f" ]; then
+        bytes=$(wc -c < "$f" | tr -d ' ')
+        rows=$(_md_rows "$f" | awk -v lim="$_AIB_INDEX_ROW_BYTES" '$1 + 0 > lim + 0 { n++ } END { print n + 0 }')
+    fi
+    jq -c -n --argjson b "$bytes" --arg m "$max" --argjson r "$rows" \
+        '{bytes: $b, max: ($m | tonumber), over: ($b > ($m | tonumber)), rows_over_600: $r}'
+}
+
 _budget_json() {
     local files
     files=$(_budget_files_json)
     jq -c -n --argjson files "$files" --argjson rb "$(_rules_budget_json 5)" \
         --argjson rt "$(_budget_top_bullets RULES.md 5)" --argjson ro "$(_budget_over RULES.md 600)" \
-        --argjson it "$(_budget_top_rows wiki/Index.md 3)" --argjson hb "$(_budget_hook_bytes)" '
+        --argjson it "$(_budget_top_rows wiki/Index.md 3)" --argjson hb "$(_budget_hook_bytes)" \
+        --argjson ib "$(_index_budget_json)" '
         def total(c): [$files[] | select(.load == "protocol" or .load == ("auto:" + c)) | .bytes] | add // 0;
         def hasauto(c): any($files[]; .load == ("auto:" + c));
         {schema: 1, files: $files, total: ([$files[].bytes] | add // 0),
          clients: {claude: (if hasauto("claude") then total("claude") else 0 end),
                    codex: (if hasauto("codex") then total("codex") else 0 end)},
          hook: "unmeasured", hook_bytes: $hb,
-         rules_top: $rt, rules_over_600: $ro, index_top: $it, rules_budget: $rb}'
+         rules_top: $rt, rules_over_600: $ro, index_top: $it, rules_budget: $rb, index_budget: $ib}'
 }
 
 _budget_text() {
@@ -164,7 +189,9 @@ _budget_text() {
         (.rules_budget.oldest[] | "  RULES.md:\(.line)  \(.date // "날짜 없음")  [\(.from)]  \(.bytes) bytes"),
         "Longest RULES bullets (\(.rules_over_600) over 600 bytes):",
         (.rules_top[] | "  RULES.md:\(.line)  \(.bytes) bytes"),
-        "Longest wiki/Index.md rows:",
+        "wiki/Index.md \(.index_budget.bytes) / \(.index_budget.max) bytes"
+          + (if .index_budget.over then " — over by \(.index_budget.bytes - .index_budget.max): 긴 이력은 토픽으로 옮기고 행은 600바이트 안으로" else "" end),
+        "Longest wiki/Index.md rows (\(.index_budget.rows_over_600) over 600 bytes):",
         (.index_top[] | "  wiki/Index.md:\(.line)  \(.bytes) bytes  \(.topic)")' <<<"$1"
 }
 

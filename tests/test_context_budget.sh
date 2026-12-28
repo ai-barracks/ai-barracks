@@ -43,7 +43,29 @@ echo "$out" | jq -e '.index_top[0].topic == "Beta long row" and .index_top[0].li
 echo "$out" | jq -e '[.index_top[].topic] | index("Topic") == null' >/dev/null || fail "header row counted"
 pass "t_budget_index_top: header and separator rows skipped"
 
+# 1.18: every session reads the Index too. Over the ceiling is said, nothing is stopped.
+index_of() {  # <bytes> [row bytes]: an Index of exactly that size, with one row of that size
+    local head='| Topic | File |'$'\n''|---|---|'$'\n' row=""
+    [ -z "${2:-}" ] || row="| 긴 행 $(printf 'x%.0s' $(seq 1 $(($2 - 12)))) |"$'\n'
+    { printf '%s%s' "$head" "$row"; perl -e 'print "\n" x $ARGV[0]' $(($1 - $(printf '%s%s' "$head" "$row" | wc -c))); } > wiki/Index.md
+    [ "$(wc -c < wiki/Index.md | tr -d ' ')" = "$1" ] || fail "fixture: $(wc -c < wiki/Index.md) bytes, not $1"
+}
+ib() { "$AIB_BIN" context budget --json 2>/dev/null | jq -c .index_budget; }
+cp wiki/Index.md "$TMP/Index.md"
+index_of 16384; [ "$(ib)" = '{"bytes":16384,"max":16384,"over":false,"rows_over_600":0}' ] || fail "Index of 16384 bytes: $(ib)"
+index_of 16385; [ "$(ib)" = '{"bytes":16385,"max":16384,"over":true,"rows_over_600":0}' ] || fail "Index of 16385 bytes: $(ib)"
+txt="$("$AIB_BIN" context budget 2>/dev/null)" || fail "over the ceiling must not fail"
+grep -qF 'wiki/Index.md 16385 / 16384 bytes — over by 1: 긴 이력은 토픽으로 옮기고 행은 600바이트 안으로' <<<"$txt" || fail "over text: $txt"
+index_of 900 600; [ "$(ib | jq -c '[.over, .rows_over_600]')" = '[false,0]' ] || fail "a row of 600 bytes: $(ib)"
+index_of 900 601; [ "$(ib | jq -c '[.over, .rows_over_600]')" = '[false,1]' ] || fail "a row of 601 bytes: $(ib)"
+"$AIB_BIN" context budget 2>/dev/null | grep -qF 'Longest wiki/Index.md rows (1 over 600 bytes):' || fail "text: rows over 600"
+[ "$(AIB_INDEX_MAX_BYTES=899 ib | jq -c '[.max, .over]')" = '[899,true]' ] || fail "AIB_INDEX_MAX_BYTES: $(AIB_INDEX_MAX_BYTES=899 ib)"
+[ "$(AIB_INDEX_MAX_BYTES=abc ib | jq -c .max)" = 16384 ] || fail "a ceiling that is no number: $(AIB_INDEX_MAX_BYTES=abc ib)"
+mv "$TMP/Index.md" wiki/Index.md
+pass "t_budget_index_ceiling: over at 16385 bytes, rows over 600 bytes counted, a warning only"
+
 rm AGENTS.md wiki/Index.md
+[ "$(ib)" = '{"bytes":0,"max":16384,"over":false,"rows_over_600":0}' ] || fail "no Index: $(ib)"
 out="$("$AIB_BIN" context budget --json 2>/dev/null)"; rc=$?
 [ "$rc" = 0 ] || fail "missing files exit $rc"
 echo "$out" | jq -e '(.files | map(.path) | index("AGENTS.md")) == null and .clients.codex == 0 and .index_top == []' >/dev/null \
