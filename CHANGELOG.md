@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.17.1] - Unreleased
+## [1.17.1] - 2026-12-29
 
 Fixes only. A Claude conversation now keeps one session file, and never writes into the file of another conversation.
 
