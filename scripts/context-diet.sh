@@ -31,6 +31,31 @@ _budget_files_json() {
     printf '%s\n' "$out"
 }
 
+# --- What the SessionStart hook adds (1.18) ---------------------------------------
+# _aib_hook_measured: the hook's text goes through unchanged (stdin → stdout), and its size
+# is kept for `aib context budget`. Several starts may do so at once: each one replaces the
+# number whole. Nothing here fails a start; without room for the copy only the number is
+# missing. A compaction and Codex's own hook do not come through here.
+_AIB_HOOK_BYTES_FILE="sessions/.live/hook-start.bytes"
+_aib_hook_measured() {
+    local copy n tmp
+    copy="$(mktemp 2>/dev/null)" || { cat; return 0; }
+    tee "$copy" 2>/dev/null || true
+    n="$(wc -c 2>/dev/null < "$copy" | tr -d ' ')" || n=""
+    rm -f "$copy" 2>/dev/null || true
+    [[ "$n" =~ ^[1-9][0-9]*$ ]] && [ -d sessions/.live ] && [ ! -d "$_AIB_HOOK_BYTES_FILE" ] || return 0
+    tmp="$(mktemp sessions/.live/.hook-start.XXXXXX 2>/dev/null)" || return 0
+    { printf '%s\n' "$n" > "$tmp" && mv -f "$tmp" "$_AIB_HOOK_BYTES_FILE"; } 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+    return 0
+}
+
+# _budget_hook_bytes: the size of the last start's text, null when there is no record.
+_budget_hook_bytes() {
+    local n=""
+    [ ! -f "$_AIB_HOOK_BYTES_FILE" ] || read -r n < "$_AIB_HOOK_BYTES_FILE" 2>/dev/null || true
+    if [[ "$n" =~ ^[1-9][0-9]*$ ]]; then echo "$n"; else echo null; fi
+}
+
 _AIB_TAB="$(printf '\t')"
 
 # _md_bullets <file>: "<line>\t<bytes>\t<text>" for each top-level "- " bullet outside
@@ -117,13 +142,13 @@ _budget_json() {
     files=$(_budget_files_json)
     jq -c -n --argjson files "$files" --argjson rb "$(_rules_budget_json 5)" \
         --argjson rt "$(_budget_top_bullets RULES.md 5)" --argjson ro "$(_budget_over RULES.md 600)" \
-        --argjson it "$(_budget_top_rows wiki/Index.md 3)" '
+        --argjson it "$(_budget_top_rows wiki/Index.md 3)" --argjson hb "$(_budget_hook_bytes)" '
         def total(c): [$files[] | select(.load == "protocol" or .load == ("auto:" + c)) | .bytes] | add // 0;
         def hasauto(c): any($files[]; .load == ("auto:" + c));
         {schema: 1, files: $files, total: ([$files[].bytes] | add // 0),
          clients: {claude: (if hasauto("claude") then total("claude") else 0 end),
                    codex: (if hasauto("codex") then total("codex") else 0 end)},
-         hook: "unmeasured",
+         hook: "unmeasured", hook_bytes: $hb,
          rules_top: $rt, rules_over_600: $ro, index_top: $it, rules_budget: $rb}'
 }
 
@@ -131,7 +156,8 @@ _budget_text() {
     jq -r '
         "Always-loaded context (bytes, before any work):",
         (.files[] | "  \(.bytes|tostring|.+"        "|.[0:8]) \(.path)  [\(.load)]"),
-        "  claude total: \(.clients.claude)   codex total: \(.clients.codex)   (+ SessionStart hook output, not measured)",
+        "  claude total: \(.clients.claude)   codex total: \(.clients.codex)   (+ SessionStart hook output"
+          + (if .hook_bytes then ": \(.hook_bytes) at the last start)" else ", not measured)" end),
         "RULES.md \(.rules_budget.bytes) / \(.rules_budget.max) bytes"
           + (if .rules_budget.over then " — over by \(.rules_budget.bytes - .rules_budget.max): retire a rule into RULES.archive.md when you add one" else "" end),
         "RULES bullets to review first (oldest review or written date):",

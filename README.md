@@ -697,7 +697,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
 | `aib items [--days N] [--json]` / `aib items --all --json` | 사용자가 정할 것·달라진 결과·확인하지 못한 것: 세션 기록에서 표식이 있는 줄만 모음 (v1.17 실험) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
-| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
+| `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). 마지막 `aib hook start`가 넣은 글의 크기 `hook_bytes`(Codex의 hook은 재지 않음, v1.18). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |
 | `aib hook {start,end,continue}` | (내부) CLI hook에서 자동 호출 |
 | `aib version` | 버전 확인 |

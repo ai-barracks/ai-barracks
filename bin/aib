@@ -95,6 +95,8 @@ else
     cmd_rules_dismiss() { cmd_rules_candidates; }
     _aib_repeat_report() { return 0; }
 fi
+# The text of a session start goes through this one: also with an older payload.
+declare -F _aib_hook_measured >/dev/null || _aib_hook_measured() { cat; }
 # Cross-client check of a session's Done claim (aib 1.12.0): optional at load time.
 _AIB_VERIFY_SH="$(dirname "$TEMPLATE_DIR")/scripts/verify.sh"
 if [ -f "$_AIB_VERIFY_SH" ]; then
@@ -1843,15 +1845,19 @@ check_skills_drift() {
 # aib hook start <client> — Called by CLI SessionStart hooks
 # ============================================================
 cmd_hook_start() {
-    local client="${1:-unknown}"
+    local client="${1:-unknown}" session_id
     [ "$client" = claude ] && _arch_read_payload
-    local cname
-    cname=$(client_name "$client")
-    local session_id
     if [ "$client" = claude ] && session_id="$(_aib_compacted_session)"; then
         _aib_hook_compacted "$session_id"
         return 0
     fi
+    _aib_hook_new_session "$client" | _aib_hook_measured
+}
+
+# _aib_hook_new_session <client>: make the session; stdout is what the agent is told.
+_aib_hook_new_session() {
+    local client="$1" cname session_id
+    cname=$(client_name "$client")
     session_id=$(make_session_id "$client")
     local started
     started="$(date '+%Y-%m-%d %H:%M')"
