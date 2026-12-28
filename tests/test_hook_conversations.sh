@@ -249,6 +249,10 @@ mkdir "sessions/.live/.start-$A"; _aib_supersede_earlier claude-new
 check "a start that did not get its turn marks nobody and leaves the lock" "$(_aib_sidecar_field claude-old superseded_by)$([ -d "sessions/.live/.start-$A" ] && echo held)" "held"
 touch -t 202601010000 "sessions/.live/.start-$A"; _aib_supersede_earlier claude-new
 check "an old lock is no turn" "$(_aib_sidecar_field claude-old superseded_by) $(ls -d sessions/.live/.start-* 2>/dev/null | wc -l | tr -d ' ')" "claude-new 0"
+# Another end takes .active away between the look and the read (here: it cannot be read).
+barrack active-gone
+start "$A" startup; a="$SID"; chmod 000 sessions/.active; finish "$A"
+check "an end goes through when .active is gone by the time it is read" "$(status "$a") $(sealed "$a")" "completed yes"
 # `claude rc` quits: all its conversations end at the same moment.
 barrack all-end
 ids=()

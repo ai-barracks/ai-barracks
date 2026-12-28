@@ -525,8 +525,9 @@ cleanup_stale() {
 # Normalized current-session id from .active (strips CR + trailing whitespace).
 # Guards against a single .active mistakenly protecting only one of several sessions.
 _active_session_id() {
-    [ -f sessions/.active ] || return 0          # missing → empty (pipefail-safe: no failing head)
-    head -n1 sessions/.active 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//'
+    [ -f sessions/.active ] || return 0          # missing → empty
+    # Another hook may remove it before it is read: also empty, not a failure (set -e).
+    head -n1 sessions/.active 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//' || true
 }
 
 # Portable in-place sed. The BSD form (`sed` + `-i` + empty suffix) is a silent no-op on

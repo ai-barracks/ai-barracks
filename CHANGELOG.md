@@ -21,7 +21,7 @@ A session that was started by an older aib has no conversation on record. It wor
 - **An end that arrived twice, or after Claude had died, ended the session in the last row** of SESSIONS.md, whoever that was. An end whose Claude process is gone now closes only a session of its own conversation whose process is gone too.
 - **Sessions that ended at the same moment** (quitting `claude rc` ends all its conversations) could stop each other halfway: some stayed `active`, without a seal, until they were marked `interrupted`.
 - **An event of Claude no longer goes to a Codex session** that was started last in the same barrack, when Claude's own start is not on record.
-- When the start hook is registered twice, both used to make a session file. Now one of them gives way.
+- When the start hook is registered twice, both made a session file. Of two that run at the same moment one now gives way; if the second comes a little later, there can still be two files, and the events go to the newer one.
 
 ### Known limits
 - `aib items` and CommandCenter still take one process for one conversation, so of several conversations in one process only the latest is shown as running. Their records are right.
