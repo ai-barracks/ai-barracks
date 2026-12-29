@@ -82,6 +82,13 @@ grep -q '^approval: risky ' "$TMP/plain/agent.yaml" || fail "defaults (approval 
     && fail "defaults put an existing barrack in plan mode"
 pass "existing folders: other settings keys kept; a user's Purpose kept; defaults do not reach existing barracks"
 
+# A SOUL.md with CRLF line ends: the same headings, and the file keeps its line ends (1.18).
+"$AIB" init "$TMP/crlf" </dev/null >/dev/null 2>&1 && perl -pi -e 's/\n/\r\n/' "$TMP/crlf/SOUL.md" || fail "init crlf"
+"$AIB" init "$TMP/crlf" --purpose "CRLF 배럭" --done "하나" --done "둘" </dev/null >/dev/null 2>&1 || fail "init options with a CRLF SOUL.md"
+[ "$(grep -c $'\r$' "$TMP/crlf/SOUL.md")" = "$(wc -l < "$TMP/crlf/SOUL.md" | tr -d ' ')" ] || fail "mixed line ends: $(grep -vn $'\r$' "$TMP/crlf/SOUL.md" | head -5)"
+(AIB_SOURCE_ONLY=1 source "$AIB"; set +e; [ "$(_aib_soul_json "$TMP/crlf")" = '{"done_criteria":["하나","둘"],"purpose":"CRLF 배럭"}' ]) || fail "Purpose and Done Criteria of a CRLF SOUL.md: $(AIB_SOURCE_ONLY=1 source "$AIB"; _aib_soul_json "$TMP/crlf")"
+pass "a SOUL.md with CRLF line ends is filled and read like one with LF"
+
 # --- 5. aib barracks add: registry only ------------------------------------------------
 "$AIB" init "$TMP/old" </dev/null >/dev/null 2>&1 || fail "init old"
 (

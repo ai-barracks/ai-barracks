@@ -30,6 +30,7 @@ LLM은 세션 시작 시 반드시 다음을 수행한다:
 ### 세션 중 — LLM이 반드시 수행할 것
 1. 첫 사용자 메시지 후 `sessions/{id}.md`의 **Task** 필드를 실제 작업 내용으로 업데이트
 2. 의미있는 작업 단위 완료 시 `## Log`에 append: `- [HH:MM] <요청 요약> → <결과>`
+   - `aib sessions log "<요청 요약> → <결과>"`이 시각을 찍어 덧붙인다(aib 1.18.0). 다른 절은 `--section Decisions|Blockers|Retries`.
 3. 주요 결정 시 `## Decisions`에 기록
 4. 블로커 발생 시 `## Blockers`에 기록
 5. 매 턴마다 기록하지 않는다 — 의미있는 마일스톤에서만

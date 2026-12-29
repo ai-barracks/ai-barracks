@@ -112,7 +112,7 @@ _aib_md_section_set() {
         my $body = <STDIN>; $body =~ s/\s+\z//;
         my $section = sub {
             my ($t) = @_;
-            return $t =~ /^## \Q$heading\E[ \t]*\n(.*?)(?=^## |^<!-- AIB:SOUL:END -->|\z)/ms ? ($1, $-[1], $+[1]) : ();
+            return $t =~ /^## \Q$heading\E[ \t\r]*\n(.*?)(?=^## |^<!-- AIB:SOUL:END -->|\z)/ms ? ($1, $-[1], $+[1]) : ();
         };
         my $norm = sub { my $s = shift // ""; $s =~ s/<!--.*?-->//gs; $s =~ s/\s+/ /g; $s =~ s/^ | $//g; $s };
         open(my $in, "<", $file) or exit 3; my $t = <$in>; close $in;
@@ -120,7 +120,8 @@ _aib_md_section_set() {
         my ($cur, $s, $e) = $section->($t) or exit 4;
         my ($def) = $section->($tt);
         exit 5 unless $norm->($cur) eq "" || $norm->($cur) eq $norm->($def);
-        substr($t, $s, $e - $s) = "$body\n\n";
+        my $new = "$body\n\n"; $new =~ s/\n/\r\n/g if substr($t, 0, $s) =~ /\r\n\z/;   # as the file does it
+        substr($t, $s, $e - $s) = $new;
         my $mode = (stat $file)[2];
         my $tmp = "$file.tmp.$$";
         open(my $out, ">", $tmp) or exit 3; print $out $t; close($out) or exit 3;
@@ -292,13 +293,13 @@ _aib_soul_json() {
     "${AIB_PERL:-perl}" -CSDA -MJSON::PP -e '
         use utf8;
         local $/; open(my $in, "<", $ARGV[0]) or exit 3; my $t = <$in>;
-        my $sec = sub { my $h = shift; $t =~ /^## \Q$h\E[ \t]*\n(.*?)(?=^## |^<!-- AIB:SOUL:END -->|\z)/ms ? $1 : "" };
+        my $sec = sub { my $h = shift; $t =~ /^## \Q$h\E[ \t\r]*\n(.*?)(?=^## |^<!-- AIB:SOUL:END -->|\z)/ms ? $1 : "" };
         (my $p = $sec->("Purpose")) =~ s/<!--.*?-->//gs;
         my ($line) = grep { /\S/ } split /\n/, $p;
         $line = undef if defined $line && $line =~ /^\s*\(미정/;
         $line =~ s/^\s+|\s+$//g if defined $line;
         (my $d = $sec->("Done Criteria")) =~ s/<!--.*?-->//gs;
-        my @d = map { s/^\s*[-*]\s+//r } grep { /^\s*[-*]\s+\S/ } split /\n/, $d;
+        my @d = map { s/^\s*[-*]\s+//r } grep { /^\s*[-*]\s+\S/ } split /\r?\n/, $d;
         print JSON::PP->new->canonical->encode({ purpose => $line, done_criteria => \@d });
     ' "$f"
 }

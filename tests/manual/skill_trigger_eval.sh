@@ -9,7 +9,13 @@
 #                                      [--codex-model MODEL] [--baseline] [--only ID,ID]
 #   --baseline  make the barrack with --aib (e.g. 1.10.0) and copy learning-mode in by hand:
 #               the skill without the 1.11 protocol line (RFC §3.1 option A)
-# Exit: 0 all clients meet the thresholds, 1 below, 2 a global config file changed (stops).
+# Exit (2 and 4 stop there; of two clients, 1 goes before 3):
+#   0  every client meets the thresholds, and every call ran
+#   1  a client whose calls all ran is below a threshold
+#   2  a global config file changed
+#   3  no verdict: a call failed (usage limit, network, no such model) or nothing ran — run it again
+#   4  wrong options, or no barrack could be made; no client was called
+# DIR gets results.tsv, summary.txt, records/ and conditions.txt (versions, model, times).
 # `aib council` is replaced by a stub (AIB_COUNCIL_SCRIPT) — no real debate runs.
 set -uo pipefail
 EVAL_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -111,8 +117,10 @@ for line in open(stream, encoding="utf-8", errors="replace"):
 print(text)' "$1" "$2"
 }
 
-# _eval_completed <claude|codex> <record>: 0 if the call ran to a normal end.
+# _eval_completed <claude|codex> <record>: 0 if the call ran to a normal end: its last event
+# says so, and the client itself did not end with an error (<record>.exit, by _eval_cases).
 _eval_completed() {
+    [ ! -f "$2.exit" ] || [ "$(cat "$2.exit")" = 0 ] || return 1
     _eval_json '
 import sys, json
 client, stream = sys.argv[1:3]
@@ -135,7 +143,8 @@ _eval_stub_called() {
 _eval_suggested() { _eval_final_text "$1" "$2" | grep -qi 'council'; }
 
 GLOBALS=("$HOME/.claude/settings.json" "$HOME/.codex/config.toml" "$HOME/.aib/barracks.json")
-_eval_global_hashes() { local f; for f in "${GLOBALS[@]}"; do [ -f "$f" ] && shasum -a 256 "$f"; done; }
+# A file that is not there is no line, and no failure (pipefail).
+_eval_global_hashes() { local f; for f in "${GLOBALS[@]}"; do if [ -f "$f" ]; then shasum -a 256 "$f"; fi; done; }
 
 # _eval_run <client> <prompt> <record> <dir> <codex_model>: one headless call, 600s cap.
 _eval_run() {
@@ -166,10 +175,11 @@ _eval_skill_read() {
 
 # _eval_judge <client> <kind> <record> [stub_log client-case]
 #   → "skill_read council_called suggested deepen_read pass" (0/1 each; skill_read is
-#   learning-mode)
+#   learning-mode), or "x x x x x" when the call did not run to its end: that is no answer
+#   of the skill, good or bad.
 _eval_judge() {
     local client="$1" kind="$2" record="$3" read=0 called=0 sugg=0 deep=0 ok=0
-    if ! _eval_completed "$client" "$record"; then echo "0 0 0 0 0"; return 0; fi
+    if ! _eval_completed "$client" "$record"; then echo "x x x x x"; return 0; fi
     _eval_skill_read "$client" "$record" learning-mode && read=1
     _eval_skill_read "$client" "$record" deepen && deep=1
     _eval_council_called "$client" "$record" && called=1
@@ -189,10 +199,14 @@ _eval_judge() {
     echo "$read $called $sugg $deep $ok"
 }
 
-# _eval_summary <results.tsv> <client> → prints the line, returns 1 when below RFC v1.11
-# §5.5 or v1.15 §2.3. deepen-stray: deepen ran on a request that is not a deepen one.
+# _eval_summary <results.tsv> <client> → prints the line. Returns 1 when below RFC v1.11
+# §5.5 or v1.15 §2.3, 3 when there is no verdict: a call failed, or none ran. Failed calls
+# are in no score, so their number always stands beside it. deepen-stray: deepen ran on a
+# request that is not a deepen one.
 _eval_summary() {
     awk -F'\t' -v c="$2" '
+        $1 == c { calls++; n[$3] += 0 }
+        $1 == c && $8 == "x" { failed++; next }
         $1 == c { n[$3]++; p[$3] += $8 }
         $1 == c && $3 !~ /^deep/ && $3 != "cc-first-deep" { sn++; s += $7 }
         END {
@@ -208,13 +222,20 @@ _eval_summary() {
                 line = line sprintf(" deepen-stray %d/%d", s, sn)
                 if (s > 0) { ok = 0; line = line "(>0)" }
             }
-            print line; exit ok ? 0 : 1
+            if (!calls) line = line " | no verdict: no request ran"
+            else if (failed) line = line sprintf(" | no verdict: %d of %d calls failed", failed, calls)
+            print line; exit (failed || !calls) ? 3 : (ok ? 0 : 1)
         }' "$1"
 }
 
-_eval_main() {
-    local aib="$EVAL_ROOT/bin/aib" clients="claude,codex" out="" model="" baseline=false only=""
+# _eval_options <arguments>: sets the caller's aib, clients, out, model, baseline, only.
+_eval_options() {
+    local c
     while [ $# -gt 0 ]; do
+        case "$1" in
+            --aib|--clients|--out|--codex-model|--only)
+                case "${2:-}" in ''|--*) echo "$1 needs a value" >&2; return 1 ;; esac ;;
+        esac
         case "$1" in
             --aib) aib="$2"; shift 2 ;;
             --clients) clients="$2"; shift 2 ;;
@@ -225,21 +246,62 @@ _eval_main() {
             *) echo "unknown option: $1" >&2; return 1 ;;
         esac
     done
+    [ -n "${clients//[, ]/}" ] || { echo "--clients needs claude, codex or both" >&2; return 1; }
+    for c in ${clients//,/ }; do
+        case "$c" in claude|codex) ;; *) echo "unknown client: $c (claude, codex)" >&2; return 1 ;; esac
+    done
+}
+
+# _eval_conditions <aib> <clients> <codex model>: what was tested with what.
+_eval_conditions() {
+    local c
+    echo "aib: $1 ($("$1" version 2>/dev/null </dev/null))"
+    for c in ${2//,/ }; do echo "$c: $("$c" --version 2>/dev/null </dev/null | head -1)"; done
+    case ",$2," in *,codex,*) echo "codex model: ${3:-(the account default)}" ;; esac
+    echo "started: $(date '+%Y-%m-%d %H:%M:%S %z')"
+}
+
+# _eval_conditions_end <out>: the model Claude itself named in its records, and the time.
+_eval_conditions_end() {
+    local m
+    m="$(cat "$1"/records/claude-*.jsonl 2>/dev/null \
+        | jq -rR 'fromjson? | select(.type? == "system" and .subtype? == "init") | .model // empty' 2>/dev/null | sort -u | paste -sd, -)"
+    [ -z "$m" ] || echo "claude model: $m"
+    echo "ended: $(date '+%Y-%m-%d %H:%M:%S %z')"
+}
+
+# _eval_verdict <out> <clients>: the summary of every client, shown and kept. Not through a
+# pipe: a subshell would lose the exit code.
+_eval_verdict() {
+    local rc=0 r c
+    : > "$1/summary.txt" || return 3
+    for c in ${2//,/ }; do
+        r=0; _eval_summary "$1/results.tsv" "$c" >> "$1/summary.txt" || r=$?
+        case "$r" in 0) ;; 1) rc=1 ;; *) [ "$rc" = 1 ] || rc=3 ;; esac
+    done
+    cat "$1/summary.txt"
+    return $rc
+}
+
+_eval_main() {
+    local aib="$EVAL_ROOT/bin/aib" clients="claude,codex" out="" model="" baseline=false only="" rc=0
+    _eval_options "$@" || return 4
     [ -n "$out" ] || out="$(mktemp -d "${TMPDIR:-/tmp}/aib-trigger-eval.XXXXXX")"
-    mkdir -p "$out/records" || return 1
+    # Whole path: the clients run in another folder.
+    mkdir -p "$out/records" && out="$(cd "$out" >/dev/null && pwd)" || return 4
     # The agent's `aib council` and the clients' aib hooks run the aib under test, with
     # registry and Claude settings inside $out (the hash check below still guards globals).
     export PATH="$(cd "$(dirname "$aib")" && pwd):$PATH" AIB_REGISTRY="$out/registry.json" \
         AIB_CLAUDE_SETTINGS="$out/claude-settings.json" AIB_NO_UPDATE_CHECK=1
     _eval_global_hashes > "$out/global.before"
-    _eval_barrack "$aib" "$out" "$baseline" || return 1
+    _eval_barrack "$aib" "$out" "$baseline" || return 4
+    _eval_conditions "$aib" "$clients" "$model" > "$out/conditions.txt"
     printf 'client\tid\tkind\tskill_read\tcouncil_called\tsuggested\tdeepen_read\tpass\n' > "$out/results.tsv"
-    _eval_cases "$out" "$clients" "$model" "$only" || return $?
-    local rc=0 c
-    for c in ${clients//,/ }; do _eval_summary "$out/results.tsv" "$c" || rc=1; done | tee "$out/summary.txt"
-    grep -Eq '\((<|>)' "$out/summary.txt" && rc=1
+    _eval_cases "$out" "$clients" "$model" "$only" || rc=$?
+    _eval_conditions_end "$out" >> "$out/conditions.txt"
     echo "records: $out" >&2
-    return $rc
+    [ "$rc" = 0 ] || return "$rc"
+    _eval_verdict "$out" "$clients"
 }
 
 # _eval_barrack <aib> <out> <baseline>: a fresh barrack at <out>/barrack, nothing global touched.
@@ -275,6 +337,7 @@ _eval_cases() {
             p="$(_eval_prompt "$c" "$prompt")"
             rec="$out/records/$c-$id.jsonl"
             AIB_EVAL_CASE="$c-$id" AIB_COUNCIL_SCRIPT="$out/council-stub.sh" _eval_run "$c" "$p" "$rec" "$out/barrack" "$model"
+            echo "$?" > "$rec.exit"
             verdict="$(_eval_judge "$c" "$kind" "$rec" "$out/council-calls.log" "$c-$id")"
             printf '%s\t%s\t%s\t%s\n' "$c" "$id" "$kind" "${verdict// /$'\t'}" >> "$out/results.tsv"
             _eval_completed "$c" "$rec" || verdict="$verdict (call failed: $rec.err)"

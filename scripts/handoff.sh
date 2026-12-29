@@ -102,6 +102,16 @@ _handoff_rank() {
     printf '%s\n' "$out"
 }
 
+# _handoff_noted <preview_json>: the preview, whose Check says so when the code has changed
+# since aib ran that check (1.18). The snapshot stays without it: what is true when the
+# preview is shown may not be when the file is written. The sizes include it.
+_handoff_noted() {
+    local note=""
+    if declare -F _check_run_note >/dev/null; then note="$(_check_run_note "$(jq -r .source.id <<<"$1")" "$(jq -r '.summary.check // ""' <<<"$1")")" || note=""; fi
+    jq -c --arg n "$note" 'if $n == "" or (.summary.check // "") == "" then . else " (aib check run: \($n))" as $add
+        | .summary.check += $add | .summary_bytes += ($add | utf8bytelength) | .estimate.handoff_bytes += ($add | utf8bytelength) end' <<<"$1"
+}
+
 _HANDOFF_PREVIEW_JQ='
 def ts: "2000-01-01T00:00:00Z";
 ($r.groups | map(.items |= map(. + {render_bytes: ((item_line + "\n") | utf8bytelength)}))) as $g
@@ -277,6 +287,7 @@ _handoff_write() {
     _handoff_stale_items "$snap" "$picked" || { rc=$?; [ "$rc" = 3 ] && return 3
         log_err "handoff: stale_preview — a picked item changed since the preview; preview again"; return 2; }
     _handoff_init_dir || return 1
+    snap=$(_handoff_noted "$snap") || return 1
     _handoff_emit "$snap" "$picked" "$5" "$6"
 }
 
@@ -315,5 +326,6 @@ cmd_handoff() {
     snap=$(_handoff_preview_json "$sid" "$query" "$limit" "$given") || { rc=$?; return "$rc"; }
     _handoff_init_dir || return 1
     _handoff_save_snapshot "$snap" || return 1
+    snap=$(_handoff_noted "$snap") || return 1
     if [ "$json" = 1 ]; then jq -c 'del(.source_sha)' <<<"$snap"; else _handoff_print_preview "$snap"; fi
 }

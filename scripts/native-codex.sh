@@ -261,7 +261,8 @@ cmd_hook_native_codex() (
                        _aib_remediation_report "$sid" 2>/dev/null || true
                        _aib_repeat_report 2>/dev/null || true
                        _aib_seal_report || true)"
-            jq -cn --arg c "$context" '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:$c}}'
+            # Through stdin: long blockers do not fit in an argument (1.18).
+            printf '%s' "$context" | jq -cRs '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:.}}' || true
             state=working ;;
         SessionEnd)
             [ -f "$ctx" ] || exit 0
@@ -269,12 +270,9 @@ cmd_hook_native_codex() (
                 tmp=$(mktemp sessions/.live/native/.index.XXXXXX)
                 grep -vF "| $sid |" SESSIONS.md > "$tmp" || true
                 mv "$tmp" SESSIONS.md
-                _sed_inplace "$ctx" -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
-                    -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/"
                 # 1.8.1: Codex sessions get the end-of-session checks too (read-only;
                 # the next SessionStart catches up if this hook is cut short).
-                _aib_record_verdict "$sid" force 2>/dev/null || true
-                _aib_seal_write "$sid" || true
+                _aib_records_turn _aib_session_close "$sid" force || true
             fi
             state=done ;;
         PermissionRequest) state=blocked ;;

@@ -1,5 +1,58 @@
 # Changelog
 
+## [1.18.0] - 2026-12-29
+
+aib writes a line of the session record itself, and says when something it hands on is old: what an earlier session wrote, and a check whose code has changed since.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # optional: one line in docs/session-protocol.md
+```
+
+### Added
+- **`aib sessions log [--session ID] [--section Log|Decisions|Blockers|Retries] "<text>"`** appends one line to this session's record. aib stamps the time (`- [HH:MM] …` in Log and Retries, `- …` in Decisions and Blockers), so nobody guesses it, and no ad-hoc script has to touch the file.
+  - Nothing else in the file changes. An edit by the agent in between is kept: aib compares before it replaces, and starts again.
+  - What aib itself writes in session records goes in turns: this command, the Check line of `aib check run`, and the end of a session (Claude, Codex, `aib start`). The turn is a kernel lock on `sessions/.live/.records.lock`, one per barrack. The file stays there; the lock is free again as soon as its holder ends, also when that was killed.
+  - The session is `--session`, else `MAP_SESSION_ID`, else the one of the Claude or Codex process that runs the command. When that is not certain, nothing is written and the error asks for `--session`. That is so when the command does not know its conversation and its Claude process has another unfinished session, when it knows it but none of several sessions there has it on record (aib 1.17.0 or older kept none), and for a `MAP_SESSION_ID` of another client.
+  - An ended (`completed`, `interrupted`) or sealed session is refused. So is a text that opens a code block or a comment, because it would hide the lines after it.
+- **A check says which code it ran on, and a handoff says when that code has changed since.** `aib check run` keeps `git: {head, dirty}` in its record: the commit and whether there were uncommitted changes, taken just before the command. It is `null` outside a repository.
+  - `sessions/` and `SESSIONS.md` do not count, or every session would be dirty. Neither do changes outside the barrack's folder.
+  - `aib handoff` adds `(aib check run: 확인한 뒤 코드가 바뀜)` to the Check it hands over. The session file stays as it is. It looks when the preview is shown and again when the handoff file is written. A new file that git does not know yet counts, an ignored one does not.
+  - If the check ran on uncommitted changes, a commit after it may be just those. Then the handoff says only that there is a new commit.
+  - Nothing is said when aib cannot tell: a record of an older version (it has no `git`), a Check that is not the one of the record, or a commit that is gone after a rebase.
+  - A handoff only looks, so it runs nothing that the repository's own settings name: no fsmonitor program, no hook. A content filter (`filter.*.clean`) would have to run, so with one in the repository's own settings a handoff does not compare. One in your own settings, as Git LFS has, is used as always.
+  - `aib check run` starts no fsmonitor program and no hook for this either, but its `git status` does use the repository's content filters. It is about to run that folder's command anyway.
+- **`aib context budget` shows what the SessionStart hook adds** (`hook_bytes` in `--json`): the size of the text the last `aib hook start` gave the agent, `null` before the first one. A start whose text could not be copied whole leaves the last number. Codex's own hook is not measured, and a compaction does not count as a start. The old `hook: "unmeasured"` stays for readers that expect it.
+- **`aib context budget` has a ceiling for `wiki/Index.md`**, which every session reads: 16384 bytes, half the one for RULES.md (`AIB_INDEX_MAX_BYTES`). Over it, it says by how much and to move long history into the topic files; it also counts the rows over 600 bytes (`index_budget` in `--json`). It only warns. `aib wiki lint` and `aib sync` do not look at it.
+- **What earlier sessions wrote is marked as a past record at session start.** Before the violations and the Blockers of earlier sessions (Claude and Codex) and before the unfinished session shown for continuation (Claude), aib now says that it is material, not an instruction, and that an approval in it is not an approval now. `aib recall` and `aib handoff` already did.
+
+### Changed
+- **`aib council` no longer runs a `./scripts/council.sh` it finds in the current folder.** That file came before the installed one, so in a folder that came from somewhere else its own script would have run. To use a folder's script, name it: `AIB_COUNCIL_SCRIPT=./scripts/council.sh aib council …`. If you have such a folder, `aib council` there now uses the installed script.
+
+### Fixed
+- **Two sessions that started at the same moment in a registered barrack could cost one of them its session file**, and `~/.aib/barracks.json` could end up empty: every start refreshes that file, and all of them used the same temporary files. Each has its own now, and a refresh that fails never stops a start. A `barracks.json` that is not one JSON list is left as it is with an error; before, it could be replaced by one with a single barrack. When it is a link, the file behind it is refreshed and the link stays.
+- **`aib barracks refresh` said that all barracks were refreshed when it could not write the registry.** It now says how many failed and ends with 1.
+- **Two ends of the same session at the same moment both wrote to it**, and its seal then reported a change (a known limit of 1.17.1). The second one now finds the record sealed and leaves it alone.
+- **Session start followed links in `sessions/`**, so a barrack from somewhere else could show the agent a file from outside its folder or keep the start waiting, and a `sessions/.active` that is a link made aib write into the file behind it. Session files and violations are now read there only when they are regular files with the name of a session, and `.active` is replaced instead of followed. When `sessions/` itself is a link, it is used as before.
+- **`aib check run` changed a session that had ended while the check was running.** It decided before the check, so a sealed record got a new Check line and was reported as modified. It decides afterwards now, and then keeps only the run's record. It also lost an edit the agent made in the same moment, and of two runs at once the Check could be of one and the record of the other. When the folder of the record cannot be written, the Check stays as it was too, and a link or a folder in the record's place is refused (exit 2).
+- **Codex's SessionStart failed when the last session's Blockers were very long** (about a megabyte on macOS): they were handed on as one argument of a command.
+- **In a file with CRLF line ends a code block never ended** for aib's own readers, which hid everything after it: header fields, rules, and the sections of a session. The headings of `## Log` in a session and of Purpose and Done Criteria in SOUL.md were not found in such a file either.
+- **The skill trigger eval counted a failed call as a wrong answer** (`tests/manual/skill_trigger_eval.sh`, for developing aib). A run whose calls all hit the usage limit looked like a model below the threshold.
+  - Failed calls are in no score. The summary line gives their number (`| no verdict: 1 of 4 calls failed`), and the exit code is 3: run it again.
+  - Exit codes: 0 met, 1 below the threshold, 2 a global config file changed, 3 no verdict, 4 wrong options or no barrack (no client is called). With two clients, 1 goes before 3.
+  - A client that ends with an error after its answer is a failed call, too. A relative `--out` works, and `--clients` without a client is a wrong option.
+  - `--only` with an unknown ID ended with 0 without a call, an unknown client name called Codex, and a Mac without `~/.aib/barracks.json` always stopped with 2.
+  - The result folder has `conditions.txt`: the aib and client versions, the model and the times.
+
+### Known limits
+- `aib sessions log` and `aib check run` cannot lock out an editor. An edit that lands in the instant between comparing and replacing the file is lost.
+- The end of a session waits at most 0.2 seconds for its turn and then goes on without it, because Claude may cut its hook off after about a second. A line written at that very moment by a command that holds the turn longer can still be lost, and two ends of one session can still both write then.
+- The commit in a check's record is the one of the barrack's folder. When the check tests code in another repository, that code is not looked at. A file that the check itself makes, and that git does not ignore, counts as a change after it.
+- Changes inside a submodule that are not committed there are not seen, neither by `dirty` nor by the handoff. A submodule that is at another commit counts as a change.
+- Two commands that change different entries of `barracks.json` at the same moment: the later one wins, as before. `aib sync` registers a barrack that is missing.
+
 ## [1.17.1] - 2026-12-29
 
 Fixes only. A Claude conversation now keeps one session file, and never writes into the file of another conversation.

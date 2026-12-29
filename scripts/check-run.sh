@@ -49,25 +49,137 @@ _check_tail() {
     ' "$1" 2>/dev/null || true
 }
 
-# _check_set_header <file> <value>: "- **Check**: <value>" in place of the header's
-# one Check line (the lines before the first "## "). The file keeps its mode.
-_check_set_header() {
-    local file="$1" tmp
-    tmp="$(mktemp "${file}.XXXXXX")" || return 1
-    # -CSDA: the value comes in as an argument, decoded like the file (an environment
-    # variable would stay bytes and come out encoded twice).
-    perl -CSDA -Mutf8 -ne '
-        BEGIN { $v = shift; $h = 1; $done = 0 }
-        $h = 0 if /^## /;
-        if ($h && !$done && /^\s*- \*\*Check(?:\*\*:|:\*\*)/) { print "- **Check**: $v\n"; $done = 1; next }
-        print;
-    ' "$2" "$file" > "$tmp" && chmod "$(perl -e 'printf "%o", (stat shift)[2] & 07777' "$file")" "$tmp" && mv "$tmp" "$file" \
-        || { rm -f "$tmp"; return 1; }
+# _check_put_line <as read> <new> <value>: "- **Check**: <value>" in place of the header's one
+# Check line (the lines before the first "## "); an edit for _aib_record_edit. Read back with
+# aib's own reader: a header with no Check, or two, is left alone.
+_check_put_line() {
+    perl -C0 -e '
+        my ($snap, $new, $v) = @ARGV;
+        open(my $i, "<:raw", $snap) or exit 1; open(my $o, ">:raw", $new) or exit 1;
+        my ($h, $done) = (1, 0);
+        while (my $l = <$i>) {
+            $h = 0 if $l =~ /^## /;
+            if ($h && !$done && $l =~ /^\s*- \*\*Check(?:\*\*:|:\*\*).*?(\r?\n?)\z/) { $l = "- **Check**: $v$1"; $done = 1 }
+            print $o $l or exit 1;
+        }
+        close($o) or exit 1;' -- "$1" "$2" "$3" || { log_err "could not write a copy of the record"; return 1; }
+    [ "$(_aib_header_field "$2" Check 2>/dev/null)" = "$3" ] || { log_err "no single Check line in its header"; return 1; }
+}
+
+# _check_publish <sid> <line> <record>: under _aib_records_locked, so that the Check line and
+# the record are always of the same run. The check may have taken minutes: only now is it
+# known whether the session is still going. An ended one is left as it is. The record gets
+# check_line, null when nothing was written there. Exit: 0 written, 4 the session is over,
+# 5 not written (said on stderr), 2 no record either.
+_check_publish() {
+    local rc=0 why="$_AIB_RECORDS_TMP/why-not" room
+    # The record goes into its folder first: a Check whose run is not on record would stand
+    # beside the record of an earlier run.
+    room="$(_check_record_room "$1")" || return 2
+    jq --arg l "$2" '.check_line = $l' "$3" > "$3.new" && cat "$3.new" > "$room" || { rm -f "$room"; return 2; }
+    _aib_record_edit "$1" _check_put_line "$2" 2>"$why" || rc=$?
+    if [ "$rc" = 0 ]; then
+        mv "$3.new" "$3" || { rm -f "$room"; return 2; }
+    elif [ "$rc" != 4 ]; then
+        log_warn "sessions/${1}.md: Check is not written ($(tail -1 "$why" | sed 's/^[^ ]* //')) — the result is in ${_AIB_CHECK_RUNS_DIR}/${1}.json only"; rc=5
+    fi
+    _check_keep_record "$1" "$3" "$room" || return 2
+    return "$rc"
+}
+
+# _check_record_room <sid>: a new file beside the place of the run's record; prints its name.
+# None when a link or a folder is in that place: the record would go somewhere else.
+_check_record_room() {
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json"
+    [ ! -L "$rec" ] && { [ ! -e "$rec" ] || [ -f "$rec" ]; } || return 1
+    mktemp "$_AIB_CHECK_RUNS_DIR/.${1}.XXXXXX"
+}
+
+# _check_keep_record <sid> <record> [room]: the run's record in its place, whole.
+_check_keep_record() {
+    local tmp="${3:-}"
+    [ -n "$tmp" ] || tmp="$(_check_record_room "$1")" || return 1
+    cat "$2" > "$tmp" && mv "$tmp" "$_AIB_CHECK_RUNS_DIR/${1}.json" || { rm -f "$tmp"; return 1; }
+}
+
+# --- Which code (1.18) --------------------------------------------------------------
+# What aib and the agent write in every session; no check is about these.
+_AIB_CHECK_NOT_CODE=(':(exclude)sessions' ':(exclude)SESSIONS.md')
+
+# _check_git_look <git argument>...: git that only looks. It starts nothing that the
+# repository's own settings name (a monitor, a hook), fetches nothing and writes nothing.
+_check_git_look() {
+    GIT_NO_LAZY_FETCH=1 git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
+}
+
+# _check_open_changes: what is not committed in this barrack's folder, new files included.
+_check_open_changes() {
+    _check_git_look status --porcelain --untracked-files=normal --ignore-submodules=dirty -- . "${_AIB_CHECK_NOT_CODE[@]}"
+}
+
+# _check_git: {head, dirty} of this barrack's folder; null outside a repository, before the
+# first commit, or when git cannot say. Changes elsewhere in the repository do not count.
+_check_git() {
+    local head open dirty=false
+    head="$(_check_git_look rev-parse -q --verify HEAD)" && open="$(_check_open_changes)" || { echo null; return 0; }
+    [ -z "$open" ] || dirty=true
+    printf '{"head":"%s","dirty":%s}\n' "$head" "$dirty"
+}
+
+# _check_code_changed <commit> [commit]: 0 when the barrack's files differ between the two, or
+# between the commit and the folder as it is now. Not when git cannot compare them: the
+# commit may be gone after a rebase, and that is no change of the code.
+_check_code_changed() {
+    local rc=0
+    _check_git_look diff --quiet --no-ext-diff --no-textconv --ignore-submodules=dirty "$@" -- . "${_AIB_CHECK_NOT_CODE[@]}" || rc=$?
+    [ "$rc" = 1 ]
+}
+
+# _check_own_filter: 0 when the repository's own settings bring a content filter (or that
+# cannot be told). Comparing files would run it, and a handoff only looks; without it the
+# comparison would be wrong. A filter in the user's own settings (Git LFS) is the user's.
+_check_own_filter() {
+    local names rc=0
+    names="$(_check_git_look config --includes --show-scope --name-only --get-regexp '^filter\..*\.(clean|process)$')" || rc=$?
+    [ "$rc" -le 1 ] || return 0
+    grep -qE '^(local|worktree)[[:space:]]' <<<"$names"
+}
+
+# _check_run_note <sid> <check>: what a handoff adds to the Check it hands over when the code has
+# changed since aib ran it. Nothing when it has not, when that is not known (a record of aib
+# 1.17 or older), or when the record is not of that Check: the session may have another one by
+# now. A check on uncommitted changes may be followed by the commit of just those, so then only
+# the new commit is said, not that the code is another one.
+_check_run_note() {
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" line="" check
+    [ -f "$rec" ] && [ ! -L "$rec" ] || return 0
+    { read -r head; read -r dirty; IFS= read -r line; } \
+        <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, .check_line' "$rec" 2>/dev/null)" || return 0
+    check="$(_aib_header_field "sessions/${1}.md" Check 2>/dev/null)" || return 0
+    [ -n "$line" ] && [[ "$check" == *"$line"* ]] && [[ "$2" == *"$line"* ]] && [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] || return 0
+    ! _check_own_filter || return 0
+    if [ "$dirty" = false ]; then
+        # Clean then, so a file that git does not know yet is new since.
+        if _check_code_changed "$head" || { _check_git_look rev-parse -q --verify "$head^{commit}" >/dev/null \
+            && grep -q '^[?][?] ' <<<"$(_check_open_changes)"; }; then echo "확인한 뒤 코드가 바뀜"; fi
+    elif _check_code_changed "$head" HEAD; then
+        echo "확인한 뒤 새 커밋이 있음, 확인할 때는 커밋하지 않은 변경이 있었음"
+    fi
+}
+
+# _check_record <sid> <command> <source> <result> <exit> <seconds> <timeout> <tail> <git>: the
+# run as JSON; without a session it has no time of its own.
+_check_record() {
+    jq -n --arg sid "$1" --arg cmd "$2" --arg src "$3" --arg res "$4" --argjson exit "$5" --argjson secs "$6" \
+        --argjson tout "$7" --arg tail "$8" --argjson git "$9" --arg at "$(date '+%Y-%m-%dT%H:%M')" \
+        '{schema: 1, session_id: (if $sid == "" then null else $sid end), command: $cmd, source: $src, result: $res,
+          exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout}
+         + (if $sid == "" then {} else {at: $at} end) + {tail: $tail, check_line: null, git: $git}'
 }
 
 cmd_check_run() {
-    local sid="${AIB_WRAPPER_SESSION_ID:-}" tout="${AIB_CHECK_TIMEOUT:-600}" json=false cmd="" source="agent.yaml"
-    local file="" status="" scratch out mark rc=0 t0 t1 secs result tail line="" written=null rec tmp label q a
+    local git_state sid="${AIB_WRAPPER_SESSION_ID:-}" tout="${AIB_CHECK_TIMEOUT:-600}" json=false cmd="" source="agent.yaml"
+    local file="" scratch out mark rc=0 t0 t1 secs result tail line="" put=0 label q a
     # Under a shared Codex server the variable may name another session (1.16.0): ask by the
     # Codex session. Only then: other clients inherit CODEX_SESSION_ID from a Codex shell.
     if [[ "$sid" == codex-* ]] && [ -n "${CODEX_SESSION_ID:-}" ]; then sid="$(_aib_codex_shell_sid)" || sid=""; fi
@@ -102,12 +214,12 @@ cmd_check_run() {
         # Never write through a link out of the barrack (verify refuses the same).
         [ ! -L sessions ] && [ ! -L sessions/.checks ] && [ ! -L "$_AIB_CHECK_RUNS_DIR" ] \
             || { log_err "Refusing a symlinked ${_AIB_CHECK_RUNS_DIR}"; return 2; }
-        status="$(_aib_header_field "$file" Status 2>/dev/null)" || status=""
     fi
 
     scratch="$(mktemp -d)" || return 2
     out="$scratch/out"; mark="$scratch/timedout"
     [ "$json" = true ] || log_info "확인 명령 (${source}): ${cmd}"
+    git_state="$(_check_git)"   # before the command: what it makes is not what it checked
     t0="$(perl -MTime::HiRes=time -e 'printf "%.3f", time')"
     _check_runner "$tout" "$out" "$mark" "$cmd" || rc=$?
     t1="$(perl -MTime::HiRes=time -e 'printf "%.3f", time')"
@@ -116,7 +228,6 @@ cmd_check_run() {
     elif [ "$rc" -eq 0 ]; then result=pass
     else result=fail; fi
     tail="$(_check_tail "$out")"
-    rm -rf "$scratch"
 
     # The Check line: what ran, how, and the result after the last "→" (1.8's reader).
     label="$(printf '%s' "$cmd" | tr '\n\t' '  ' | perl -CSD -Mutf8 -pe 's/\s+/ /g; s/^ | $//g; $_ = substr($_, 0, 197) . "…" if length > 200')"
@@ -125,41 +236,26 @@ cmd_check_run() {
         fail)    line="\`${label}\` — aib check run, exit ${rc}, $(printf '%.0f' "$secs")초 → 실패" ;;
         timeout) line="\`${label}\` — aib check run, ${tout}초 시간 초과 → 실패" ;;
     esac
-    if [ -n "$sid" ]; then
-        if [ "$status" = active ]; then
-            if _aib_header_field "$file" Check >/dev/null 2>&1; then
-                _check_set_header "$file" "$line" && written="$(jq -n --arg l "$line" '$l')" \
-                    || log_warn "could not write the Check line of $file"
-            else
-                log_warn "$file has no single Check line in its header — the result is in ${_AIB_CHECK_RUNS_DIR}/${sid}.json only"
-            fi
-        fi
-        mkdir -p "$_AIB_CHECK_RUNS_DIR" || return 2
-        rec="$_AIB_CHECK_RUNS_DIR/${sid}.json"
-        tmp="$(mktemp "$_AIB_CHECK_RUNS_DIR/.${sid}.XXXXXX")" || return 2
-        jq -n --arg sid "$sid" --arg cmd "$cmd" --arg src "$source" --arg res "$result" --argjson exit "$rc" \
-            --argjson secs "$secs" --argjson tout "$tout" --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg tail "$tail" \
-            --argjson line "$written" \
-            '{schema: 1, session_id: $sid, command: $cmd, source: $src, result: $res,
-              exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout, at: $at,
-              tail: $tail, check_line: $line}' > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 2; }
+    _check_record "$sid" "$cmd" "$source" "$result" "$rc" "$secs" "$tout" "$tail" "$git_state" > "$scratch/record" || put=2
+    if [ -n "$sid" ] && [ "$put" = 0 ]; then
+        mkdir -p "$_AIB_CHECK_RUNS_DIR" || put=2
+        [ "$put" != 0 ] || _aib_records_locked _check_publish "$sid" "$line" "$scratch/record" || put=$?
+        # No turn: the result is kept all the same, without a Check line it would belong to.
+        if [ "$put" = 1 ]; then _check_keep_record "$sid" "$scratch/record" || put=2; fi
     fi
+    [ "$put" != 2 ] || { rm -rf "$scratch"; log_err "could not write the record of this run"; return 2; }
 
-    if $json; then
-        if [ -n "$sid" ]; then jq -c . "$rec"
-        else jq -cn --arg cmd "$cmd" --arg src "$source" --arg res "$result" --argjson exit "$rc" --argjson secs "$secs" \
-                --argjson tout "$tout" --arg tail "$tail" \
-                '{schema: 1, session_id: null, command: $cmd, source: $src, result: $res,
-                  exit: (if $res == "timeout" then null else $exit end), seconds: $secs, timeout: $tout, tail: $tail, check_line: null}'
-        fi
+    if $json; then jq -c . "$scratch/record"      # of this run, whatever ran beside it
     else
         [ -z "$tail" ] || { echo "--- 출력 끝 ---"; printf '%s\n' "$tail"; echo "---"; }
         echo "결과: ${line#*— }"
-        if [ -n "$sid" ]; then
-            if [ "$written" != null ]; then echo "Check에 적음: $file"
-            elif [ "$status" != active ]; then echo "끝난 세션이라 세션 파일은 그대로 두었습니다. 기록: $rec"
-            else echo "기록: $rec"; fi
-        fi
+        case "$sid:$put" in
+            :*)  ;;
+            *:0) echo "Check에 적음: $file" ;;
+            *:4) echo "끝난 세션이라 세션 파일은 그대로 두었습니다. 기록: $_AIB_CHECK_RUNS_DIR/${sid}.json" ;;
+            *)   echo "기록: $_AIB_CHECK_RUNS_DIR/${sid}.json" ;;
+        esac
     fi
+    rm -rf "$scratch"
     [ "$result" = pass ]
 }
