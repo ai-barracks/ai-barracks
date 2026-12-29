@@ -119,6 +119,12 @@ CLAUDE_CODE_SESSION_ID="$U1" log "새 대화" && [ "$(n "$NEW" '새 대화')" = 
 CLAUDE_CODE_SESSION_ID="$U2" refused "a conversation that is not on record" "--session" "sessions/$NEW.md" "x"
 jq '.event = "SessionEnd"' "sessions/.live/$OLD.status" > "$TMP/st" && cp "$TMP/st" "sessions/.live/$OLD.status"
 log "혼자" && [ "$(n "$NEW" '혼자')" = 1 ] && pass "once the older one has ended it is clear again" || fail "after the older one ended: $(cat "$TMP/err")"
+# The other way round: the one without a conversation started last, so the process names it.
+OLD="$(start "")"; [ -n "$OLD" ] && [ "$OLD" != "$NEW" ] || fail "the fixture needs a second session"
+refused "a session without a conversation beside one that has one" "--session" "sessions/$OLD.md" "거꾸로"
+CLAUDE_CODE_SESSION_ID="$U1" log "아는 대화" && [ "$(n "$NEW" '아는 대화')" = 1 ] && pass "the conversation still finds its own" || fail "conversation, older session last: $(cat "$TMP/err")"
+jq '.event = "SessionEnd"' "sessions/.live/$NEW.status" > "$TMP/st" && cp "$TMP/st" "sessions/.live/$NEW.status"
+log "남은 하나" && [ "$(n "$OLD" '남은 하나')" = 1 ] && pass "alone in its process it is certain without a conversation" || fail "alone: $(cat "$TMP/err")"
 AIB_LIVE_PID="$P"
 echo "$S1" > sessions/.active
 MAP_SESSION_ID=claude-20990101-000000-aaaaaaaa refused "MAP_SESSION_ID without a file here" "no session file" "$F" "x"

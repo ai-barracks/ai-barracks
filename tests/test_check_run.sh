@@ -73,6 +73,25 @@ jq -e --arg s "$sid" --arg l "${line#- \*\*Check\*\*: }" \
      and (.at | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}$"))' "$rec" >/dev/null || fail "record: $(cat "$rec")"
 perl -e 'exit(((stat shift)[2] & 0777) == 0640 ? 0 : 1)' "$f" || fail "the session file lost its mode"
 grep -q '^## Log' "$f" && grep -q '^- \*\*Done\*\*: (pending)' "$f" || fail "the rest of the file changed"
+# A record that cannot be written: the Check stays too, or the two would be of different runs.
+unwritten() {  # <what>: a failing check now ends with 2 and leaves Check and record as they were
+    local rc=0
+    "$AIB" check run --session "$sid" -- 'exit 3' > "$TMP/uw.out" 2>&1 || rc=$?
+    [ "$rc" = 2 ] && grep -q 'could not write the record of this run' "$TMP/uw.out" || fail "$1: exit $rc, $(cat "$TMP/uw.out")"
+    [ "$(grep '^- \*\*Check\*\*:' "$f")" = "$line" ] || fail "$1: the Check is of a run without a record: $(grep '^- \*\*Check\*\*:' "$f")"
+    [ -z "$(find sessions/.checks/runs -name '.*' -type f)" ] || fail "$1: left $(find sessions/.checks/runs -name '.*' -type f)"
+}
+cp "$rec" "$TMP/rec.before"
+if [ "$(id -u)" != 0 ]; then
+    chmod 500 sessions/.checks/runs; unwritten "a folder that cannot be written"; chmod 700 sessions/.checks/runs
+    cmp -s "$rec" "$TMP/rec.before" || fail "the record changed"
+fi
+mkdir "$TMP/outside"; echo mine > "$TMP/outside/file"
+rm "$rec"; mkdir "$rec"; unwritten "a folder in the record's place"; [ -z "$(ls -A "$rec")" ] || fail "written into the folder: $(ls -A "$rec")"; rmdir "$rec"
+ln -s "$TMP/outside" "$rec"; unwritten "a link to a folder"; rm "$rec"
+ln -s "$TMP/outside/file" "$rec"; unwritten "a link to a file"; [ -L "$rec" ] || fail "the link was replaced"; rm "$rec"
+[ "$(ls -A "$TMP/outside") $(cat "$TMP/outside/file")" = "file mine" ] || fail "written outside the barrack: $(ls -A "$TMP/outside")"
+cp "$TMP/rec.before" "$rec"
 grep -q 'Check에 적음' "$TMP/run.out" || fail "text output does not say where: $(cat "$TMP/run.out")"
 "$AIB" check run --session "$sid" -- 'exit 4' >/dev/null 2>&1
 grep -q '^- \*\*Check\*\*: `exit 4` — aib check run, exit 4, [0-9]*초 → 실패$' "$f" || fail "second run: $(grep Check "$f")"

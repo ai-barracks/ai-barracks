@@ -59,16 +59,14 @@ hold 60; kill -9 "$H"; wait "$H" 2>/dev/null; at="$(now)"
 log "죽은 뒤" && [ "$(since "$at")" -lt 3000 ] && pass "a holder that was killed holds nothing" || fail "killed holder: $(since "$at") ms, $(cat "$TMP/log.err")"
 [ -f "$L" ] && [ "$(find sessions/.live -mindepth 1 -maxdepth 1 -name '.*' ! -name .records.lock)" = "" ] \
     && pass "only the lock file is left" || fail "left: $(find sessions/.live -mindepth 1 -maxdepth 1 -name '.*')"
-# Two commands find the lock of a killed one at the same moment, and the slower one judges by
-# what it saw before the other took over. (A folder with an age was the lock at first.)
-start; mkdir -p "sessions/.live/.log-$S"; touch -t 202001010000 "sessions/.live/.log-$S"
-stub find ".log-$S" after 'sleep 1.5'; stubbed "$AIB" sessions log --session "$S" "늦은 쪽" >/dev/null 2>&1 & late=$!
-sleep 0.7
-mkdir -p "$TMP/bin2"; printf '#!/bin/sh\ncase "$*" in *"%s"*) sleep 2.5 ;; esac\nexec /bin/chmod "$@"\n' "$F" > "$TMP/bin2/chmod"; chmod +x "$TMP/bin2/chmod"
-PATH="$TMP/bin2:$PATH" "$AIB" check run --session "$S" -- true >/dev/null 2>&1
-wait "$late" && ok=0 || ok=1
-{ [ "$ok" = 1 ] || grep -q '\] 늦은 쪽$' "$F"; } && [[ "$(header Check)" == *"aib check run"* ]] \
-    && pass "after a killed command two do not both get in" || fail "a line was reported as written and lost (exit $ok, $(grep -c '늦은 쪽' "$F") in the file)"
+# Two commands at once after a killed one: the first is held still right after it got the
+# lock, and the second has to wait for it.
+start; hold 60; kill -9 "$H"; wait "$H" 2>/dev/null
+stub mktemp ".records-tmp" before 'sleep 1.5'; stubbed "$AIB" sessions log --session "$S" "먼저 온 쪽" >/dev/null 2>&1 & first=$!
+i=0; while [ -e "$TMP/armed" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done; at="$(now)"
+"$AIB" check run --session "$S" -- true >/dev/null 2>&1; ms="$(since "$at")"; wait "$first" && ok=0 || ok=1
+[ ! -e "$TMP/armed" ] && [ "$ms" -ge 1000 ] && [ "$ok" = 0 ] && grep -q '\] 먼저 온 쪽$' "$F" && [[ "$(header Check)" == *"aib check run"* ]] \
+    && pass "after a killed command two do not both get in" || fail "two at once: held $([ -e "$TMP/armed" ] && echo no || echo yes), the second took $ms ms, the first ended with $ok, $(grep -c '먼저 온 쪽' "$F") line, Check $(header Check)"
 unstub
 
 # --- 2. The session ends while the check runs -----------------------------------------------
@@ -98,6 +96,18 @@ mkdir -p "$TMP/client"; printf '#!/bin/bash\n[ "${1:-}" != --version ] || exit 0
 i=0; while [ ! -s "$TMP/wrapped" ] && [ "$i" -lt 100 ]; do sleep 0.1; i=$((i + 1)); done
 S="$(cat "$TMP/wrapped" 2>/dev/null)"; F="sessions/$S.md"
 if [ -f "$F" ]; then stub sed "$F" after 'sleep 1.5'; touch "$TMP/go"; ends "the wrapper's end" "$w"; else touch "$TMP/go"; fail "aib start codex made no session: $(cat "$TMP/wrap.out")"; fi
+
+# Two ends of one session: the second knew its session before the first one was through.
+start; stub mktemp "SESSIONS.md." before 'sleep 2'; payload "$U" SessionEnd | stubbed "$AIB" hook end claude >/dev/null 2>&1 & late=$!
+i=0; while [ -e "$TMP/armed" ] && [ "$i" -lt 200 ]; do sleep 0.02; i=$((i + 1)); done
+end "$U"; [ "$(header Status)" = completed ] && sealed || fail "the first end: $(header Status)"
+wait "$late"; rc=$?
+[ ! -e "$TMP/armed" ] && [ "$rc" = 0 ] && sealed && [ "$(grep -c '^## Summary' "$F")" = 1 ] \
+    && pass "a second end leaves the sealed record alone" || fail "second end: exit $rc, $(grep -c '^## Summary' "$F") summaries, seal $(sealed && echo ok || echo broken)"
+unstub
+# An agent that wrote completed itself: its session is not sealed yet, so the end still does its part.
+start; perl -pi -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' "$F"; end "$U"
+sealed && [ "$(grep -c '^## Summary' "$F")" = 1 ] && pass "a session the agent marked completed is still closed and sealed" || fail "marked by the agent: $(grep -c '^## Summary' "$F") summaries, seal $(sealed && echo ok || echo none)"
 
 # A hook may be cut off after a second: it waits a moment, then goes on without the lock.
 start; hold 6; at="$(now)"; end "$U"; rc=$?; ms="$(since "$at")"; kill "$H"; wait "$H" 2>/dev/null

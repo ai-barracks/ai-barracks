@@ -101,6 +101,15 @@ p="$(preview)"; echo new > src/new.txt
 [ "$(jq '.estimate.handoff_bytes + 1' "$TMP/p.json")" = "$(jq .handoff_bytes <<<"$f")" ] && pass "the size in the preview counts the words too" \
     || fail "size: preview $(jq -c '[.summary_bytes, .estimate]' "$TMP/p.json"), file $f"
 rm -f src/new.txt
+# Another run is published while the handoff is being put together: its record says nothing about
+# the Check that is handed over. (The stub runs it just before aib looks at the record.)
+run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; mkdir -p "$TMP/bin"; touch "$TMP/armed"
+printf '#!/bin/bash\ncase "$*" in *.source.id*.summary.check*|*"-r .source.id"*) if [ -e "%s/armed" ]; then rm "%s/armed"; in="$(cat)"; "%s" check run --session s1 -- "exit 3" >/dev/null 2>&1; echo later > src/a.txt; printf "%%s\\n" "$in" | %s "$@"; exit; fi ;; esac\nexec %s "$@"\n' \
+    "$TMP" "$TMP" "$AIB" "$(command -v jq)" "$(command -v jq)" > "$TMP/bin/jq"; chmod +x "$TMP/bin/jq"
+got="$(PATH="$TMP/bin:$PATH" handed)"
+[ ! -e "$TMP/armed" ] && [ "$(rec .result)" = '"fail"' ] && [ "$got" = "$line" ] && pass "a run published meanwhile: nothing is said about the older Check" \
+    || fail "another run meanwhile: stub $([ -e "$TMP/armed" ] && echo "did not run" || echo ran), record $(rec .result), $got"
+git checkout -q -- src/a.txt
 
 # --- 4. Looking at the code runs no program that the repository names -----------------------------
 prog() { printf '#!/bin/sh\necho ran >> "%s/ran"\n%s\n' "$TMP" "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
@@ -114,17 +123,25 @@ git status >/dev/null 2>&1; [ -s "$TMP/ran" ] || fail "the fixture's fsmonitor d
 git config --unset core.fsmonitor; git config --unset core.hooksPath
 # A filter has to run to compare a file, so a handoff of a repository that brings its own compares nothing.
 for where in local included; do
-    git checkout -q -- src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+    git checkout -q -- src/a.txt
     if [ "$where" = local ]; then git config filter.own.clean "$TMP/clean"; else
         printf '[filter "own"]\n\tclean = %s\n' "$TMP/clean" > .git/more; git config include.path more; fi
-    echo '*.txt filter=own' > .git/info/attributes; echo changed > src/a.txt
+    echo '*.txt filter=own' > .git/info/attributes
+    # The check itself runs the folder's command, so its look uses the folder's filter, as git does.
+    : > "$TMP/ran"; touch -t 202001010000 src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+    [ -s "$TMP/ran" ] && [ "$(rec .git.dirty)" = false ] && pass "aib check run compares with that filter ($where)" || fail "check run with a filter ($where): ran $(wc -l < "$TMP/ran") times, $(rec .git)"
+    echo changed > src/a.txt
     : > "$TMP/ran"; git diff --quiet; [ -s "$TMP/ran" ] || fail "the fixture's filter does not run at all ($where)"
     : > "$TMP/ran"; got="$(handed)"
     [ ! -s "$TMP/ran" ] && [ "$got" = "$line" ] && pass "a filter in the repository's own settings ($where): not run, nothing is said" || fail "own filter ($where): ran $(wc -l < "$TMP/ran") times, $got"
     rm .git/info/attributes; git config --unset filter.own.clean; git config --unset include.path
 done
-git config --file "$TMP/global" filter.mine.clean "$TMP/clean"
-[[ "$(GIT_CONFIG_GLOBAL="$TMP/global" handed)" == *"$CHANGED)" ]] && pass "a filter in the user's own settings: compared as usual" || fail "global filter: $(GIT_CONFIG_GLOBAL="$TMP/global" handed)"
+git config --file "$TMP/global" filter.mine.clean "$TMP/clean"; echo '*.txt filter=mine' > .git/info/attributes
+(   export GIT_CONFIG_GLOBAL="$TMP/global"
+    git checkout -q -- src/a.txt; touch -t 202001010000 src/a.txt; : > "$TMP/ran"; run; [ -s "$TMP/ran" ] && [ "$(rec .git.dirty)" = false ] || { echo "check run: ran $(wc -l < "$TMP/ran") times, $(rec .git)"; exit 1; }
+    echo changed > src/a.txt; : > "$TMP/ran"; got="$(handed)"; [ -s "$TMP/ran" ] && [[ "$got" == *"$CHANGED)" ]] || { echo "handoff: ran $(wc -l < "$TMP/ran") times, $got"; exit 1; }
+) > "$TMP/global.out" && pass "a filter in the user's own settings: used by both, compared as usual" || fail "global filter: $(cat "$TMP/global.out")"
+rm .git/info/attributes
 
 # --- 5. Several barracks in one repository -------------------------------------------------------
 mkdir -p "$TMP/mono"; cd "$TMP/mono" && git init -q .; barrack "$TMP/mono/one"; mkdir -p "$TMP/mono/two"; echo x > "$TMP/mono/two/y.txt"

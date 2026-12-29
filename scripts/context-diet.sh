@@ -40,9 +40,10 @@ _budget_files_json() {
 _AIB_HOOK_BYTES_FILE="sessions/.live/hook-start.bytes"
 _aib_hook_measured() {
     local copy n="" tmp
-    copy="$(mktemp 2>/dev/null)" || { cat; return 0; }
+    # Whoever writes the text may finish its work, also when nobody reads it to the end.
+    copy="$(mktemp 2>/dev/null)" || { cat 2>/dev/null || cat > /dev/null 2>&1 || true; return 0; }
     if tee "$copy" 2>/dev/null; then n="$(wc -c 2>/dev/null < "$copy" | tr -d ' ')" || n=""
-    else cat > /dev/null 2>&1 || true; fi      # whoever writes the text may finish its work
+    else cat > /dev/null 2>&1 || true; fi
     rm -f "$copy" 2>/dev/null || true
     [[ "$n" =~ ^[1-9][0-9]*$ ]] && [ -d sessions/.live ] && [ ! -d "$_AIB_HOOK_BYTES_FILE" ] || return 0
     tmp="$(mktemp sessions/.live/.hook-start.XXXXXX 2>/dev/null)" || return 0

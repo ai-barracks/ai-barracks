@@ -160,8 +160,9 @@ _session_log_own() {
 }
 
 # _session_log_certain <sid> <conversation>: 0 when no other session of this Claude process
-# may be the one that asks. One that aib 1.17.0 or older started has no conversation on
-# record, so it cannot be told from this one, unless the conversation names this one.
+# may be the one that asks. Without a conversation any other one that has not ended may be;
+# with one, only a session that has none on record (aib 1.17.0 or older started it), unless
+# the conversation names this one.
 _session_log_certain() {
     local own pid f
     [ -z "$2" ] || [ "$(_aib_sidecar_field "$1" conversation)" != "$2" ] || return 0
@@ -170,8 +171,8 @@ _session_log_certain() {
     # One file at a time: a damaged one must not hide the rest.
     for f in sessions/.live/*.status; do
         [ "$f" != "sessions/.live/${1}.status" ] || continue
-        ! jq -e --arg o "$own" '"\(.pid // "")|\(.lstart // "")" == $o and .event != "SessionEnd"
-            and (.superseded_by // "") == "" and (.conversation // "") == ""' "$f" >/dev/null 2>&1 || return 1
+        ! jq -e --arg o "$own" --arg c "$2" '"\(.pid // "")|\(.lstart // "")" == $o and .event != "SessionEnd"
+            and (.superseded_by // "") == "" and ($c == "" or (.conversation // "") == "")' "$f" >/dev/null 2>&1 || return 1
     done
     return 0
 }

@@ -43,6 +43,22 @@ chmod 500 "$HOME/.aib"; before="$(cat "$REG")"; together 1; chmod 700 "$HOME/.ai
 printf '[%s, {"path": ' "$other" > "$REG"; before="$(cat "$REG")"
 "$AIB" sync "$PWD" </dev/null >/dev/null 2>"$TMP/reg.err" || fail "sync: $(cat "$TMP/reg.err")"
 [ "$(cat "$REG")" = "$before" ] && grep -q 'original preserved' "$TMP/reg.err" && pass "a damaged registry stays as it is, and aib says so" || fail "damaged registry: $(cat "$REG") / $(cat "$TMP/reg.err")"
+# So is one that is JSON, but not one list.
+for bad_reg in '{}' "[$other] [$other]" 'null'; do
+    printf '%s\n' "$bad_reg" > "$REG"; before="$(cat "$REG")"; "$AIB" sync "$PWD" </dev/null >/dev/null 2>"$TMP/reg.err"
+    [ "$(cat "$REG")" = "$before" ] && grep -q 'original preserved' "$TMP/reg.err" && pass "not one list (${bad_reg:0:6}): it stays as it is" || fail "not one list: '$bad_reg' became $(tr -d '\n' < "$REG" | cut -c1-200)"
+done
+# A registry that is a link (dotfiles): the file behind it is refreshed, with its own mode.
+mkdir "$TMP/dot"; printf '[%s]\n' "$other" > "$TMP/dot/reg.json"; chmod 600 "$TMP/dot/reg.json"; rm "$REG"; ln -s ../../dot/reg.json "$REG"
+"$AIB" sync "$PWD" </dev/null >/dev/null 2>&1; together 1
+[ -L "$REG" ] && [ "$bad" = 0 ] && whole && [ "$(jq length "$TMP/dot/reg.json")" = 2 ] && pass "a link stays a link, and its file is refreshed" || fail "link: $(ls -l "$REG"), its file $(jq -c 'map(.path)' "$TMP/dot/reg.json")"
+perl -e 'exit(((stat shift)[2] & 0777) == 0600 ? 0 : 1)' "$TMP/dot/reg.json" && [ "$(ls -A "$TMP/dot")" = reg.json ] && pass "with its own mode, and nothing beside it" || fail "behind the link: $(ls -lA "$TMP/dot")"
+rm "$REG"; mv "$TMP/dot/reg.json" "$REG"
+# Asked to refresh them all, aib says when it could not.
+out="$("$AIB" barracks refresh 2>&1)" && grep -q 'All barracks refreshed' <<<"$out" && pass "refresh: all of them" || fail "refresh: $out"
+printf '[{"path":"%s","name":"b"},{"path":"%s","name":"t"}]\n' "$PWD" "$TMP" > "$REG"; chmod 500 "$HOME/.aib"
+rc=0; out="$("$AIB" barracks refresh 2>&1)" || rc=$?; chmod 700 "$HOME/.aib"
+[ "$rc" = 1 ] && ! grep -q 'All barracks refreshed' <<<"$out" && grep -q '2 of 2' <<<"$out" && pass "refresh: how many failed, and exit 1" || fail "refresh that cannot write: exit $rc, $out"
 # An empty one holds nothing to keep (the old race left such files).
 : > "$REG"; "$AIB" sync "$PWD" </dev/null >/dev/null 2>&1; [ "$(jq -r '.[].path' "$REG")" = "$PWD" ] && pass "an empty registry is filled again" || fail "empty registry: $(cat "$REG")"
 exit "$FAILED"

@@ -72,21 +72,33 @@ _check_put_line() {
 # check_line, null when nothing was written there. Exit: 0 written, 4 the session is over,
 # 5 not written (said on stderr), 2 no record either.
 _check_publish() {
-    local rc=0 why="$_AIB_RECORDS_TMP/why-not"
+    local rc=0 why="$_AIB_RECORDS_TMP/why-not" room
+    # The record goes into its folder first: a Check whose run is not on record would stand
+    # beside the record of an earlier run.
+    room="$(_check_record_room "$1")" || return 2
+    jq --arg l "$2" '.check_line = $l' "$3" > "$3.new" && cat "$3.new" > "$room" || { rm -f "$room"; return 2; }
     _aib_record_edit "$1" _check_put_line "$2" 2>"$why" || rc=$?
     if [ "$rc" = 0 ]; then
-        jq --arg l "$2" '.check_line = $l' "$3" > "$3.new" && mv "$3.new" "$3" || return 2
+        mv "$3.new" "$3" || { rm -f "$room"; return 2; }
     elif [ "$rc" != 4 ]; then
         log_warn "sessions/${1}.md: Check is not written ($(tail -1 "$why" | sed 's/^[^ ]* //')) — the result is in ${_AIB_CHECK_RUNS_DIR}/${1}.json only"; rc=5
     fi
-    _check_keep_record "$1" "$3" || return 2
+    _check_keep_record "$1" "$3" "$room" || return 2
     return "$rc"
 }
 
-# _check_keep_record <sid> <record>: the run's record in its place, whole.
+# _check_record_room <sid>: a new file beside the place of the run's record; prints its name.
+# None when a link or a folder is in that place: the record would go somewhere else.
+_check_record_room() {
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json"
+    [ ! -L "$rec" ] && { [ ! -e "$rec" ] || [ -f "$rec" ]; } || return 1
+    mktemp "$_AIB_CHECK_RUNS_DIR/.${1}.XXXXXX"
+}
+
+# _check_keep_record <sid> <record> [room]: the run's record in its place, whole.
 _check_keep_record() {
-    local tmp
-    tmp="$(mktemp "$_AIB_CHECK_RUNS_DIR/.${1}.XXXXXX")" || return 1
+    local tmp="${3:-}"
+    [ -n "$tmp" ] || tmp="$(_check_record_room "$1")" || return 1
     cat "$2" > "$tmp" && mv "$tmp" "$_AIB_CHECK_RUNS_DIR/${1}.json" || { rm -f "$tmp"; return 1; }
 }
 
@@ -133,18 +145,18 @@ _check_own_filter() {
     grep -qE '^(local|worktree)[[:space:]]' <<<"$names"
 }
 
-# _check_run_note <sid>: what a handoff adds to the session's Check when the code has changed
-# since aib ran it. Nothing when it has not, when that is not known (a record of aib 1.17 or
-# older), or when the Check is not the one of the record. A check on uncommitted changes may
-# be followed by the commit of just those, so then only the new commit is said, not that the
-# code is another one.
+# _check_run_note <sid> <check>: what a handoff adds to the Check it hands over when the code has
+# changed since aib ran it. Nothing when it has not, when that is not known (a record of aib
+# 1.17 or older), or when the record is not of that Check: the session may have another one by
+# now. A check on uncommitted changes may be followed by the commit of just those, so then only
+# the new commit is said, not that the code is another one.
 _check_run_note() {
     local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" line="" check
     [ -f "$rec" ] && [ ! -L "$rec" ] || return 0
     { read -r head; read -r dirty; IFS= read -r line; } \
         <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, .check_line' "$rec" 2>/dev/null)" || return 0
     check="$(_aib_header_field "sessions/${1}.md" Check 2>/dev/null)" || return 0
-    [ -n "$line" ] && [[ "$check" == *"$line"* ]] && [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] || return 0
+    [ -n "$line" ] && [[ "$check" == *"$line"* ]] && [[ "$2" == *"$line"* ]] && [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] || return 0
     ! _check_own_filter || return 0
     if [ "$dirty" = false ]; then
         # Clean then, so a file that git does not know yet is new since.

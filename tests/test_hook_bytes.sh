@@ -57,9 +57,19 @@ ROOT="${AIB%/bin/aib}" /bin/bash -c '_AIB_MD_AWK=x; . "$ROOT/scripts/context-die
     set -eo pipefail; head -c 300000 /dev/zero | tr "\\0" x | _aib_hook_measured' 2>/dev/null | wc -c | tr -d ' ' > "$TMP/full"
 [ "$(cat "$TMP/full")" = 300000 ] && [ "$(cat "$F")" = "$n" ] && pass "a copy cut short is no size, and the text is whole" || fail "cut copy: $(cat "$TMP/full") of 300000 bytes went on, file '$(cat "$F")' (was $n)"
 # Whoever reads the text stops early: the session is made all the same.
-before="$(ls sessions/*.md | wc -l)"; echo old > "$F"
-start "33333333-3333-4333-8333-333333333333" startup | head -c 10 > /dev/null
-[ "$(ls sessions/*.md | wc -l)" -gt "$before" ] && [ "$(cat "$F")" = old ] && pass "a reader that stops early: no size either" || fail "reader stopped early: $(ls sessions/*.md | wc -l) files (before $before), file '$(cat "$F")'"
+# (A long text, so that it does not fit into the pipe: Blockers of 300 KB.)
+old=sessions/claude-20000101-000000-aaaaaaaa.md
+{ printf '# Session: x\n\n- **Status**: completed\n- **Task**: t\n\n## Blockers\n'; awk 'BEGIN { for (i = 0; i < 6000; i++) printf "- blocker number %d, a line of some fifty bytes ....\n", i }'; } > "$old"
+touch -t 203001010000 "$old"
+[ "$(start "$U1" startup | wc -c)" -gt 200000 ] || fail "the fixture's text is not long"
+i=0
+for how in "the copy" "no copy"; do
+    i=$((i + 1)); before="$(ls sessions/*.md | wc -l)"; echo old > "$F"; p="$PATH"; [ "$how" = "the copy" ] || p="$TMP/bin:$PATH"
+    PATH="$p" start "3333333$i-3333-4333-8333-333333333333" startup | head -c 10 > /dev/null; rcs="${PIPESTATUS[*]}"
+    [ "$rcs" = "0 0" ] && [ "$(ls sessions/*.md | wc -l)" -gt "$before" ] && [ "$(cat "$F")" = old ] && pass "a reader that stops early ($how): the start ends well, no size" \
+        || fail "reader stopped early ($how): exits $rcs, $(ls sessions/*.md | wc -l) files (before $before), file '$(cat "$F")'"
+done
+rm "$old"
 rm -f "$F"; mkdir "$F" "$F/x"
 rc=0; start "$U1" startup > "$TMP/dir" || rc=$?
 [ "$rc" = 0 ] && grep -q '^\[AIB POLICY\]' "$TMP/dir" && pass "a folder in the way: the session starts as usual" || fail "a folder in the way: exit $rc"
