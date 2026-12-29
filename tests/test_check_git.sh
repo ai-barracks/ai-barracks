@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# aib 1.18: `aib check run` records which code it ran on (git: {head, dirty, tree}), and a handoff
+# aib 1.18: `aib check run` records which code it ran on (git: {head, dirty, content}), and a handoff
 # says when that code has changed since: an old "통과" is not one for the code of today.
 # What aib and the agent write all the time (sessions/, SESSIONS.md) is not that code.
 set -uo pipefail
@@ -32,7 +32,7 @@ git init -q . && run && [ "$(rec .git)" = null ] && pass "without a commit too" 
 # --- 2. head and dirty ------------------------------------------------------------------------
 barrack "$TMP/repo"; git init -q .; commit one; one="$(git rev-parse HEAD)"
 run
-[ "$(rec '[.git.head, .git.dirty]')" = "[\"$one\",false]" ] && [[ "$(rec .git.tree)" != null ]] && pass "the commit, and clean" || fail "clean: $(rec .git)"
+[ "$(rec '[.git.head, .git.dirty]')" = "[\"$one\",false]" ] && [[ "$(rec .git.content)" != null ]] && pass "the commit, and clean" || fail "clean: $(rec .git)"
 run; echo '| s2 |' >> SESSIONS.md; echo x > sessions/s2.md
 [ -n "$(git status --porcelain)" ] || fail "the fixture should have changed records"
 run; [ "$(rec .git.dirty)" = false ] && pass "aib's own records do not make it dirty" || fail "records: $(git status --porcelain)"
@@ -40,7 +40,7 @@ echo new > src/b.txt; run; [ "$(rec .git.dirty)" = true ] && pass "a new file do
 rm src/b.txt; echo two > src/a.txt; run; [ "$(rec .git.dirty)" = true ] && pass "a changed file does" || fail "changed file: $(rec .git)"
 echo one > src/a.txt; run 'echo built > src/out.txt'; [ "$(rec .git.dirty)" = false ] && pass "what the command itself makes does not" || fail "taken after the command: $(rec .git)"
 rm src/out.txt
-"$AIB" check run --json -- true 2>/dev/null | jq -e --arg h "$one" '.git.head == $h and .git.dirty == false and (.git.tree | test("^[0-9a-f]{40}$"))' >/dev/null && pass "--json without a session has it" || fail "--json without a session"
+"$AIB" check run --json -- true 2>/dev/null | jq -e --arg h "$one" '.git.head == $h and .git.dirty == false and (.git.content | test("^[0-9a-f]{64}$"))' >/dev/null && pass "--json without a session has it" || fail "--json without a session"
 
 # --- 3. The handoff ---------------------------------------------------------------------------
 run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
@@ -63,31 +63,45 @@ echo four > src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.j
 [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "uncommitted then, edited since: it says so" || fail "dirty, then edited: $(handed)"
 commit five; [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "and after the commit too" || fail "dirty, edited, committed: $(handed)"
 echo four > src/a.txt; [ "$(handed)" = "$line" ] && pass "put back: nothing is said" || fail "put back: $(handed)"
-# A record of aib 1.18 has no tree: only the new commit is said.
-jq 'del(.git.tree)' sessions/.checks/runs/s1.json > "$TMP/m" && cp "$TMP/m" sessions/.checks/runs/s1.json
-case "$(handed)" in *"$CHANGED"*) fail "claims a change it cannot know: $(handed)" ;; "$line (aib check run: 확인한 뒤 새 커밋이 있음, "*) pass "a record without a tree: as in 1.18" ;; *) fail "no tree: $(handed)" ;; esac
+# A record of aib 1.18.0 has no content: only the new commit is said.
+jq 'del(.git.content)' sessions/.checks/runs/s1.json > "$TMP/m" && cp "$TMP/m" sessions/.checks/runs/s1.json
+case "$(handed)" in *"$CHANGED"*) fail "claims a change it cannot know: $(handed)" ;; "$line (aib check run: 확인한 뒤 새 커밋이 있음, "*) pass "a record without content: as in 1.18.0" ;; *) fail "no content: $(handed)" ;; esac
 git checkout -q -- src/a.txt
 # Ignored records are no error, and looking leaves the repository as it is.
-echo SESSIONS.md > .git/info/exclude; git rm -q --cached SESSIONS.md; run; [[ "$(jq -r .git.tree sessions/.checks/runs/s1.json)" =~ ^[0-9a-f]{40}$ ]] && pass "an ignored SESSIONS.md: still a tree" || fail "ignored SESSIONS.md: $(rec .git)"
+echo SESSIONS.md > .git/info/exclude; git rm -q --cached SESSIONS.md; run; [[ "$(jq -r .git.content sessions/.checks/runs/s1.json)" =~ ^[0-9a-f]{64}$ ]] && pass "an ignored SESSIONS.md: no error" || fail "ignored SESSIONS.md: $(rec .git)"
 git reset -q; : > .git/info/exclude; echo loose > src/a.txt; sleep 1
 look() { find .git -type f -exec stat -f '%N %z %m' {} + 2>/dev/null | sort; }; before="$(look)"; run; handed >/dev/null
 [ "$before" = "$(look)" ] && pass "nothing in .git changes, no time either" || fail "looking changed .git: $(diff <(echo "$before") <(look) | head -3)"
 git checkout -q -- src/a.txt
-# .git stays as it is also where git would share an index file; and no copy of the files is left.
-# (macOS's mktemp does not go by TMPDIR: a stand-in writes down what it makes.)
-mkdir -p "$TMP/mk"; printf '#!/bin/bash\nd="$(%s "$@")" && echo "$d" >> "%s/made" && echo "$d"\n' "$(command -v mktemp)" "$TMP" > "$TMP/mk/mktemp"; chmod +x "$TMP/mk/mktemp"
-git config core.splitIndex true; echo private > src/new.txt; before="$(look)"
-PATH="$TMP/mk:$PATH" run; : > "$TMP/made"; PATH="$TMP/mk:$PATH" handed >/dev/null
-[ "$before" = "$(look)" ] && [[ "$(rec .git.tree)" != null ]] && pass "nor with a split index" || fail "split index: $(rec .git) $(diff <(echo "$before") <(look) | head -3)"
-left=""; while IFS= read -r d; do [ ! -d "$d/objects" ] || left="$left $d"; done < "$TMP/made"
-[ -s "$TMP/made" ] && [ -z "$left" ] && pass "the temporary copies are gone" || fail "left behind:${left:- nothing was made}"
-git config --unset core.splitIndex; rm -f src/new.txt
-# Too much to read, or nothing git can read: no tree, and the words of 1.18.0.
-dd if=/dev/zero of=src/big bs=1048576 seek=101 count=0 2>/dev/null; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
-[ "$(rec '[.git.dirty, .git.tree]')" = '[true,null]' ] && [ "$(handed)" = "$line" ] && pass "over 100 MB not committed: not read" || fail "big: $(rec .git) $(handed)"
-rm src/big; mkdir src/nest; git -C src/nest init -q .; echo n > src/nest/n; run
-[ "$(rec '[.git.dirty, .git.tree]')" = '[true,null]' ] && pass "a nested repository without a commit: no tree" || fail "nested: $(rec .git)"
-rm -rf src/nest
+# A flag in the index changes no file, and hides none.
+echo B > src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+git update-index --assume-unchanged src/a.txt; git update-index --skip-worktree SESSIONS.md
+[ "$(handed)" = "$line" ] && pass "only a flag in the index: nothing is said" || fail "index flags: $(handed)"
+echo C > src/a.txt; [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "an edit that such a flag hides from git: it says so" || fail "hidden edit: $(handed)"
+git update-index --no-assume-unchanged src/a.txt; git update-index --no-skip-worktree SESSIONS.md; git checkout -q -- src/a.txt
+# Names, links and the right to run are content too; line ends are taken as they are.
+for change in 'chmod +x src/a.txt' 'mv src/new.txt src/new2.txt' 'ln -sf /nowhere src/link' 'rm src/a.txt'; do
+    echo new > src/new.txt; ln -sf a.txt src/link; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; eval "$change"
+    [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "$change: it says so" || fail "$change: $(handed)"
+    rm -f src/new.txt src/new2.txt src/link; git checkout -q -- src/a.txt; chmod 644 src/a.txt
+done
+printf 'a\r\n' > src/crlf.txt; commit crlf; git config core.autocrlf true; printf 'a\r\nb\r\n' > src/crlf.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; commit crlf2
+[ "$(handed)" = "$line" ] && pass "line ends that git converts, committed as checked: nothing is said" || fail "crlf: $(handed)"
+git config --unset core.autocrlf
+# Too much to read, or not files alone: no content, and the words of 1.18.0. Records do not count.
+none() { [ "$(rec '[.git.dirty, .git.content]')" = '[true,null]' ]; }
+big() { perl -e 'open my $f, ">", $ARGV[0] or die; truncate $f, 201 * 1048576' "$1"; }
+big src/big; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+none && [ "$(handed)" = "$line" ] && pass "over 200 MB: not read" || fail "big: $(rec .git) $(handed)"
+rm src/big; big sessions/big; run; [[ "$(rec .git.content)" != null ]] && pass "a large file under sessions/ is not in the way" || fail "big record: $(rec .git)"
+rm sessions/big; mkdir src/nest; git -C src/nest init -q .; echo n > src/nest/n; run
+none && pass "another repository inside: no content" || fail "nested: $(rec .git)"
+rm -rf src/nest; echo s > src/secret.txt; chmod 000 src/secret.txt; run
+none || [ "$(id -u)" = 0 ] && pass "a file that cannot be read: no content" || fail "unreadable: $(rec .git)"
+chmod 600 src/secret.txt; rm src/secret.txt
+# An id that is none is not compared.
+run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; jq '.git.content += "0"' sessions/.checks/runs/s1.json > "$TMP/m" && cp "$TMP/m" sessions/.checks/runs/s1.json
+[ "$(handed)" = "$line" ] && pass "an id of a wrong length: not compared" || fail "wrong id: $(handed)"
 # The agent put its own words around aib's result; or replaced it.
 run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; echo four > src/a.txt
 sed -i.bak "s/^\(- \*\*Check\*\*: .*\)$/\1 · 화면 확인 → 통과/" sessions/s1.md
@@ -143,12 +157,13 @@ git checkout -q -- src/a.txt
 prog() { printf '#!/bin/sh\necho ran >> "%s/ran"\n%s\n' "$TMP" "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
 prog monitor 'exit 1'; prog hook 'exit 0'; prog clean 'cat'
 : > "$TMP/ran"; git config core.fsmonitor "$TMP/monitor"; mkdir -p "$TMP/hooks"; cp "$TMP/hook" "$TMP/hooks/post-index-change"; git config core.hooksPath "$TMP/hooks"
+git config hook.own.event post-index-change; git config hook.own.command "$TMP/hook"
 git status >/dev/null 2>&1; [ -s "$TMP/ran" ] || fail "the fixture's fsmonitor does not run at all"
 : > "$TMP/ran"; touch src/a.txt; run; [ "$(rec .git.dirty)" = false ] || fail "with fsmonitor: $(rec .git)"
 [ ! -s "$TMP/ran" ] && pass "aib check run does not start the repository's fsmonitor" || fail "check run started it $(wc -l < "$TMP/ran") times"
 : > "$TMP/ran"; touch src/a.txt; echo changed > src/a.txt; got="$(handed)"
 [ ! -s "$TMP/ran" ] && [[ "$got" == *"$CHANGED)" ]] && pass "nor does a handoff" || fail "handoff started it $(wc -l < "$TMP/ran") times: $got"
-git config --unset core.fsmonitor; git config --unset core.hooksPath
+git config --unset core.fsmonitor; git config --unset core.hooksPath; git config --remove-section hook.own
 # A filter has to run to compare a file, so a handoff of a repository that brings its own compares nothing.
 for where in local included; do
     git checkout -q -- src/a.txt
@@ -167,9 +182,14 @@ done
 git config --file "$TMP/global" filter.mine.clean "$TMP/clean"; echo '*.txt filter=mine' > .git/info/attributes
 (   export GIT_CONFIG_GLOBAL="$TMP/global"
     git checkout -q -- src/a.txt; touch -t 202001010000 src/a.txt; : > "$TMP/ran"; run; [ -s "$TMP/ran" ] && [ "$(rec .git.dirty)" = false ] || { echo "check run: ran $(wc -l < "$TMP/ran") times, $(rec .git)"; exit 1; }
-    echo changed > src/a.txt; : > "$TMP/ran"; got="$(handed)"; [ -s "$TMP/ran" ] && [[ "$got" == *"$CHANGED)" ]] || { echo "handoff: ran $(wc -l < "$TMP/ran") times, $got"; exit 1; }
-) > "$TMP/global.out" && pass "a filter in the user's own settings: used by both, compared as usual" || fail "global filter: $(cat "$TMP/global.out")"
+    echo changed > src/a.txt; : > "$TMP/ran"; got="$(handed)"; [[ "$got" == *"$CHANGED)" ]] || { echo "handoff: ran $(wc -l < "$TMP/ran") times, $got"; exit 1; }
+) > "$TMP/global.out" && pass "a filter in the user's own settings: compared as usual" || fail "global filter: $(cat "$TMP/global.out")"
 rm .git/info/attributes
+# A submodule: its commit is compared as in 1.18.0, also when it asks not to be looked at.
+git checkout -q -- src/a.txt; git init -q "$TMP/sub"; (cd "$TMP/sub" && echo m > m && commit m)
+git -c protocol.file.allow=always submodule add -q "$TMP/sub" sub 2>/dev/null; git config -f .gitmodules submodule.sub.ignore all; commit sub
+run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; [ "$(rec '[.git.dirty, .git.content]')" = '[false,null]' ] && [ "$(handed)" = "$line" ] || fail "submodule: $(rec .git) $(handed)"
+git -C sub commit -q --allow-empty -m n; [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "a submodule at another commit: it says so" || fail "submodule moved: $(handed)"
 
 # --- 5. Several barracks in one repository -------------------------------------------------------
 mkdir -p "$TMP/mono"; cd "$TMP/mono" && git init -q .; barrack "$TMP/mono/one"; mkdir -p "$TMP/mono/two"; echo x > "$TMP/mono/two/y.txt"
