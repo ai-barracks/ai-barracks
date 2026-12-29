@@ -179,7 +179,17 @@ rm -rf notes.txt sessions/old*
 # Behind a link there may be something that never ends.
 rm -f sessions/*.md; mkfifo "$TMP/outside/waits"; ln -s "$TMP/outside/waits" sessions/claude-20000101-000000-dddddddd.md
 AIB_LIVE_PID=$HOLDER_PID perl -e 'alarm shift; exec @ARGV' 20 "$AIB_BIN" hook start claude >/dev/null 2>&1 || fail "hook start waits for what is behind a link (exit $?)"
-rm -f sessions/claude-20000101-*
+# The same for a session that is still in the index, and for a name that a loop takes apart.
+start_in_time() { AIB_LIVE_PID=$HOLDER_PID AIB_CATCHUP_SINCE=20000101 perl -e 'alarm shift; exec @ARGV' 20 "$AIB_BIN" hook start claude >/dev/null 2>&1; }
+echo '| claude-20000101-000000-dddddddd | Claude Code | 01-01 00:00 | 01-01 00:00 | x |' >> SESSIONS.md
+start_in_time || fail "hook start waits for an indexed session that is a link (exit $?)"
+rm -f sessions/*.md; mkfifo waits.fifo; : > "sessions/_ waits.fifo .md"
+start_in_time || fail "hook start opens a part of a file name (exit $?)"
+rm -f waits.fifo sessions/_* sessions/.active; echo mine > notes.txt; ln -s ../notes.txt sessions/.active
+start_in_time || fail "hook start failed beside a link in place of .active (exit $?)"
+[ "$(cat notes.txt)" = mine ] || fail "the file behind sessions/.active was written: $(cat notes.txt)"
+[ ! -L sessions/.active ] && grep -q '^claude-' sessions/.active || fail "no .active of its own"
+rm -f notes.txt sessions/*.md sessions/.active
 pass "hook start: violations are shown as a past record; links and folders are not read"
 
 # --- hook start: the last lines of an unfinished session, marked the same way ---

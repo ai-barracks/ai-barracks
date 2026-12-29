@@ -311,9 +311,13 @@ _rules_candidates_json() {
 }
 
 _rules_files_with_corrections() {
-    local f files=()
-    # No links: awk would open them, and behind one there may be something that never ends.
-    for f in sessions/*.md; do [ -f "$f" ] && [ ! -L "$f" ] && files+=("$f"); done
+    local f sid files=()
+    # Before awk opens them: behind a link there may be something that never ends, and a name
+    # with a line break would come back as two.
+    for f in sessions/*.md; do
+        sid="${f##*/}"
+        [ -f "$f" ] && [ ! -L "$f" ] && _aib_valid_sid "${sid%.md}" && files+=("$f")
+    done
     [ "${#files[@]}" -gt 0 ] || return 0
     awk 'FNR == 1 { s = 0 }
          /^## / { s = ($0 ~ /^## Corrections[[:space:]]*$/) }

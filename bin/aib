@@ -384,8 +384,9 @@ unregister_barrack() {
 #   dead    -> reap immediately (confident phantom, even if < 2h)
 #   unknown -> legacy time rule (>2h) unless strict mode keeps no-sidecar rows
 _cleanup_verdict() {
-    local sid="$1" now_epoch="$2" year="$3" strict="$4" status last_update epoch
-    status="$(_aib_header_field "sessions/${sid}.md" Status 2>/dev/null)" || status=""
+    local sid="$1" now_epoch="$2" year="$3" strict="$4" status="" last_update epoch
+    [ ! -f "sessions/${sid}.md" ] || [ -L "sessions/${sid}.md" ] \
+        || status="$(_aib_header_field "sessions/${sid}.md" Status 2>/dev/null)" || status=""
     if [ -n "$status" ] && [ "$status" != active ]; then echo drop; return 0; fi
     case "$(_session_is_alive "$sid")" in
         alive) if _session_superseded "$sid"; then echo drop; else echo keep; fi
@@ -540,9 +541,15 @@ cleanup_stale() {
 # Normalized current-session id from .active (strips CR + trailing whitespace).
 # Guards against a single .active mistakenly protecting only one of several sessions.
 _active_session_id() {
-    [ -f sessions/.active ] || return 0          # missing → empty
+    [ -f sessions/.active ] && [ ! -L sessions/.active ] || return 0          # missing → empty
     # Another hook may remove it before it is read: also empty, not a failure (set -e).
     head -n1 sessions/.active 2>/dev/null | tr -d '\r' | sed 's/[[:space:]]*$//' || true
+}
+
+# _aib_active_write <sid>: this session as the last one. A link there is replaced, not followed.
+_aib_active_write() {
+    [ ! -L sessions/.active ] || rm -f sessions/.active
+    echo "$1" > sessions/.active
 }
 
 # Portable in-place sed. The BSD form (`sed` + `-i` + empty suffix) is a silent no-op on
@@ -1225,8 +1232,7 @@ cmd_hook_event() {
         return 0
     fi
     if [ -z "$sid" ]; then
-        [ -f "sessions/.active" ] || return 0      # no active session: silent no-op
-        sid="$(cat sessions/.active 2>/dev/null)"
+        sid="$(_active_session_id)"      # no active session: silent no-op
         if [ -n "$sid" ] && [ "$client" = claude ] && _aib_not_ours "$sid" "$conv"; then return 0; fi
     fi
     [ -z "$sid" ] && return 0
@@ -1922,7 +1928,7 @@ _aib_hook_new_session() {
     fi
 
     # Write active session marker (LLM reads this via protocol in CLAUDE.md)
-    echo "${session_id}" > "sessions/.active"
+    _aib_active_write "$session_id"
 
     # Transcript archive: remember sid↔transcript and retry unfinished archives (detached).
     [ "$client" = claude ] && { _arch_hook SessionStart "$session_id" || true; }
@@ -2334,11 +2340,9 @@ _AIB_CATCHUP_SCAN=20
 _aib_catchup_checks() {
     local current="${1:-}" since f sid status started summary day n=0 files=()
     since=$(_aib_catchup_since)
-    for f in $(ls -t sessions/*.md 2>/dev/null | head -n "$_AIB_CATCHUP_SCAN"); do
+    for f in $(_aib_records_newest md | head -n "$_AIB_CATCHUP_SCAN"); do
         sid="${f##*/}"; sid="${sid%.md}"
         [ "$sid" = "$current" ] && continue
-        _aib_valid_sid "$sid" || continue
-        [ -L "$f" ] && continue
         # A dated ID is judged without opening the file.
         if [[ "$sid" =~ ^[a-z]+-([0-9]{8}) ]] && [ "${BASH_REMATCH[1]}" -lt "$since" ]; then continue; fi
         [ -e "${AIB_CHECKS_DIR}/${sid}" ] || [ -e "sessions/${sid}.violations" ] \
@@ -2782,7 +2786,7 @@ cmd_start() {
     trap cleanup EXIT
 
     # Write active session marker
-    echo "${session_id}" > "sessions/.active"
+    _aib_active_write "$session_id"
 
     # Per-process identity wins over the shared legacy marker in concurrent sessions.
     export MAP_SESSION_ID="$session_id"

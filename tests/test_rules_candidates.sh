@@ -61,6 +61,13 @@ jq -e '.summary.corrections == ["[10:00] 조건: 고객용 릴리스 노트 / �
     || fail "handoff summary has no corrections: $(jq -c .summary "$TMP/h.json")"
 pass "Claude + Codex: one candidate with both sources, dated and attributed; handoff carries corrections"
 
+# A file name with a line break is not a session, and is not taken apart into another file.
+mk one "Claude Code" "2026-12-10 10:00" -- "조건: 이름이 갈라진 파일 / 행동: 읽지 않기"; mv sessions/one.md notes-private.md
+cp notes-private.md "sessions/_"$'\n'"notes-private.md"
+mk claude-20261211-1000 "Claude Code" "2026-12-11 10:00" -- "조건: 이름이 갈라진 파일 / 행동: 읽지 않기"
+[ "$(cands | jq '[.candidates[] | select(.rule | test("갈라진"))] | length')" = 0 ] || fail "a file outside sessions/ was read for corrections"
+rm -f notes-private.md sessions/_* sessions/claude-20261211-1000.md
+
 # --- 2. Twice in one session, unrelated text, the other direction ------------------
 mk claude-20261204-0900 "Claude Code" "2026-12-04 09:00" -- "조건: 커밋 메시지 / 행동: 한국어로 쓰기" "조건: 커밋 메시지 / 행동: 한국어로 쓰기"
 mk claude-20261205-0900 "Claude Code" "2026-12-05 09:00" -- "조건: 답변할 때 / 행동: 표 대신 짧은 문단"
