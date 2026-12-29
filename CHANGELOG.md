@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.18.1] - 2026-12-30
+
+A check that ran on uncommitted changes is now told apart from the code of later, too.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+### Fixed
+- **`aib handoff` said nothing when the code changed after a check on uncommitted changes.** 1.18.0 kept only the commit and whether there were uncommitted changes, so an edit after such a check went unnoticed until the next commit, and a commit of the very code that was checked was reported as a new commit. In a barrack that always has something uncommitted, that is every check.
+  - `aib check run` now keeps `git.content` too: a SHA-256 of what the folder held just before the command, uncommitted and new files included, without `sessions/`, `SESSIONS.md` and ignored files. A handoff compares it with the folder as it is now.
+  - Edited since: `(aib check run: 확인한 뒤 코드가 바뀜)`, committed or not. The same content committed, or an edit that was undone: nothing is said.
+  - git only lists the files and aib reads them. Nothing is copied, and no hook or filter runs for it.
+  - It is `null` when a file or folder cannot be read, when a submodule or another repository is inside, and for a folder of more than 200 MB or 20,000 files. When the record or the folder as it is now has none, the handoff says what 1.18.0 said.
+- **`tests/test_check_git.sh` waited forever when its input was an open terminal or pipe.** Its stand-in for `jq` also caught a call that reads no input.
+
+### Known limits
+- As before: a file that the check itself makes, and that git does not ignore, counts as a change after it. Now this is also so after a check on uncommitted changes. Put what a check makes into `.gitignore`.
+- As before: only the barrack's own folder is looked at, not another repository that the check tests.
+- An edit by someone else in the instant between that look and the start of the command counts as a change, although the check saw it.
+- Files are compared byte by byte. When git itself writes a file again with other line ends (`core.autocrlf`), that is a change.
+
 ## [1.18.0] - 2026-12-29
 
 aib writes a line of the session record itself, and says when something it hands on is old: what an earlier session wrote, and a check whose code has changed since.

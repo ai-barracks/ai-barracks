@@ -108,8 +108,11 @@ _AIB_CHECK_NOT_CODE=(':(exclude)sessions' ':(exclude)SESSIONS.md')
 
 # _check_git_look <git argument>...: git that only looks. It starts nothing that the
 # repository's own settings name (a monitor, a hook), fetches nothing and writes nothing.
-_check_git_look() {
-    GIT_NO_LAZY_FETCH=1 git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
+_check_git_look() { _check_git_heard "$@" 2>/dev/null; }
+
+# _check_git_heard <git argument>...: the same, with what git says about it.
+_check_git_heard() {
+    GIT_NO_LAZY_FETCH=1 GIT_LITERAL_PATHSPECS=0 git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
 }
 
 # _check_open_changes: what is not committed in this barrack's folder, new files included.
@@ -117,13 +120,63 @@ _check_open_changes() {
     _check_git_look status --porcelain --untracked-files=normal --ignore-submodules=dirty -- . "${_AIB_CHECK_NOT_CODE[@]}"
 }
 
-# _check_git: {head, dirty} of this barrack's folder; null outside a repository, before the
+# How much of the folder is read for the id below: beyond it a check and a handoff would wait.
+_AIB_CHECK_CONTENT_MAX_BYTES=209715200
+_AIB_CHECK_CONTENT_MAX_FILES=20000
+
+# _check_content: one id (SHA-256) for what this barrack's folder holds now: names, bytes, links
+# and the right to run, of every file that git knows or would add, committed or not. git only
+# lists the files; they are read as they are, so no filter or hook runs, nothing is copied and
+# a flag in the index hides nothing. Prints nothing when that cannot be told: a file or folder
+# that cannot be read, a submodule or another repository inside, or too much to read.
+_check_content() {
+    local id
+    # Else the names would be those of a folder elsewhere (GIT_WORK_TREE).
+    [ "$(_check_git_look rev-parse --is-inside-work-tree)" = true ] || return 0
+    # An empty name ends the list, only when git is done and had nothing to say: a folder that it
+    # cannot open is a warning to git, and no error.
+    id="$({ said="$(_check_git_heard ls-files -z -c -o --exclude-standard -- . "${_AIB_CHECK_NOT_CODE[@]}" 2>&1 >&3)" \
+            && [ -z "$said" ] && printf '\0'; } 3>&1 | perl -C0 -MDigest::SHA=sha256 -e '
+        use strict; use warnings; use Errno; use Fcntl;
+        my ($max_bytes, $max_files) = @ARGV;
+        my ($bytes, $whole, @files, %seen, %linked) = (0, 0);
+        # A file git still lists behind a folder that is a link now is gone, as for git.
+        sub linked { my $d = shift; $d =~ s{/[^/]*\z}{} or return 0; $linked{$d} //= (-l $d || linked($d)) ? 1 : 0 }
+        binmode STDIN; $/ = "\0";
+        while (my $f = <STDIN>) {
+            chomp $f;
+            if ($f eq "") { $whole = 1; last }
+            next if $seen{$f}++ || linked($f);
+            my @s = lstat $f or ($!{ENOENT} || $!{ENOTDIR} ? next : exit 1);
+            my $kind = -l _ ? "link" : -f _ ? ($s[2] & 0100 ? "run" : "file") : exit 1;
+            push @files, [$f, $kind, "@s[0, 1, 2, 7]"];
+            exit 1 if ($bytes += $s[7]) > $max_bytes || @files > $max_files;
+        }
+        exit 1 unless $whole;
+        my $all = Digest::SHA->new(256);
+        for (sort { $a->[0] cmp $b->[0] } @files) {
+            my ($f, $kind, $was) = @$_; my ($in, $sum);
+            if ($kind eq "link") { $sum = sha256(readlink($f) // exit 1) }
+            else {
+                # Still the file that was looked at, and no wait when it is a pipe by now.
+                sysopen($in, $f, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) && join(" ", (stat $in)[0, 1, 2, 7]) eq $was or exit 1;
+                binmode $in;
+                $sum = Digest::SHA->new(256)->addfile($in)->digest;
+            }
+            $all->add("$kind $f\0", $sum);
+        }
+        print $all->hexdigest' "$_AIB_CHECK_CONTENT_MAX_BYTES" "$_AIB_CHECK_CONTENT_MAX_FILES" 2>/dev/null)" || return 0
+    printf '%s' "$id"
+}
+
+# _check_git: {head, dirty, content} of this barrack's folder; null outside a repository, before the
 # first commit, or when git cannot say. Changes elsewhere in the repository do not count.
 _check_git() {
-    local head open dirty=false
+    local head open dirty=false content
     head="$(_check_git_look rev-parse -q --verify HEAD)" && open="$(_check_open_changes)" || { echo null; return 0; }
     [ -z "$open" ] || dirty=true
-    printf '{"head":"%s","dirty":%s}\n' "$head" "$dirty"
+    content="$(_check_content)"
+    printf '{"head":"%s","dirty":%s,"content":%s}\n' "$head" "$dirty" "$([ -n "$content" ] && printf '"%s"' "$content" || echo null)"
 }
 
 # _check_code_changed <commit> [commit]: 0 when the barrack's files differ between the two, or
@@ -148,16 +201,22 @@ _check_own_filter() {
 # _check_run_note <sid> <check>: what a handoff adds to the Check it hands over when the code has
 # changed since aib ran it. Nothing when it has not, when that is not known (a record of aib
 # 1.17 or older), or when the record is not of that Check: the session may have another one by
-# now. A check on uncommitted changes may be followed by the commit of just those, so then only
-# the new commit is said, not that the code is another one.
+# now. Without the content's id (1.18.0, or too much to read) a check on uncommitted changes may
+# be followed by the commit of just those, so then only the new commit is said, not that the code
+# is another one.
 _check_run_note() {
-    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" line="" check
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" content="" now="" line="" check
     [ -f "$rec" ] && [ ! -L "$rec" ] || return 0
-    { read -r head; read -r dirty; IFS= read -r line; } \
-        <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, .check_line' "$rec" 2>/dev/null)" || return 0
+    { read -r head; read -r dirty; read -r content; IFS= read -r line; } \
+        <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, (.git.content // "-"), .check_line' "$rec" 2>/dev/null)" || return 0
     check="$(_aib_header_field "sessions/${1}.md" Check 2>/dev/null)" || return 0
     [ -n "$line" ] && [[ "$check" == *"$line"* ]] && [[ "$2" == *"$line"* ]] && [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] || return 0
     ! _check_own_filter || return 0
+    # The content itself, when both sides have it (1.18.1).
+    if [[ "$content" =~ ^[0-9a-f]{64}$ ]] && now="$(_check_content)" && [ -n "$now" ]; then
+        [ "$content" = "$now" ] || echo "확인한 뒤 코드가 바뀜"
+        return 0
+    fi
     if [ "$dirty" = false ]; then
         # Clean then, so a file that git does not know yet is new since.
         if _check_code_changed "$head" || { _check_git_look rev-parse -q --verify "$head^{commit}" >/dev/null \
