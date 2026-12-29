@@ -117,8 +117,10 @@ for line in open(stream, encoding="utf-8", errors="replace"):
 print(text)' "$1" "$2"
 }
 
-# _eval_completed <claude|codex> <record>: 0 if the call ran to a normal end.
+# _eval_completed <claude|codex> <record>: 0 if the call ran to a normal end: its last event
+# says so, and the client itself did not end with an error (<record>.exit, by _eval_cases).
 _eval_completed() {
+    [ ! -f "$2.exit" ] || [ "$(cat "$2.exit")" = 0 ] || return 1
     _eval_json '
 import sys, json
 client, stream = sys.argv[1:3]
@@ -244,7 +246,7 @@ _eval_options() {
             *) echo "unknown option: $1" >&2; return 1 ;;
         esac
     done
-    [ -n "${clients//,/}" ] || { echo "--clients needs claude, codex or both" >&2; return 1; }
+    [ -n "${clients//[, ]/}" ] || { echo "--clients needs claude, codex or both" >&2; return 1; }
     for c in ${clients//,/ }; do
         case "$c" in claude|codex) ;; *) echo "unknown client: $c (claude, codex)" >&2; return 1 ;; esac
     done
@@ -285,7 +287,8 @@ _eval_main() {
     local aib="$EVAL_ROOT/bin/aib" clients="claude,codex" out="" model="" baseline=false only="" rc=0
     _eval_options "$@" || return 4
     [ -n "$out" ] || out="$(mktemp -d "${TMPDIR:-/tmp}/aib-trigger-eval.XXXXXX")"
-    mkdir -p "$out/records" || return 4
+    # Whole path: the clients run in another folder.
+    mkdir -p "$out/records" && out="$(cd "$out" >/dev/null && pwd)" || return 4
     # The agent's `aib council` and the clients' aib hooks run the aib under test, with
     # registry and Claude settings inside $out (the hash check below still guards globals).
     export PATH="$(cd "$(dirname "$aib")" && pwd):$PATH" AIB_REGISTRY="$out/registry.json" \
@@ -334,6 +337,7 @@ _eval_cases() {
             p="$(_eval_prompt "$c" "$prompt")"
             rec="$out/records/$c-$id.jsonl"
             AIB_EVAL_CASE="$c-$id" AIB_COUNCIL_SCRIPT="$out/council-stub.sh" _eval_run "$c" "$p" "$rec" "$out/barrack" "$model"
+            echo "$?" > "$rec.exit"
             verdict="$(_eval_judge "$c" "$kind" "$rec" "$out/council-calls.log" "$c-$id")"
             printf '%s\t%s\t%s\t%s\n' "$c" "$id" "$kind" "${verdict// /$'\t'}" >> "$out/results.tsv"
             _eval_completed "$c" "$rec" || verdict="$verdict (call failed: $rec.err)"

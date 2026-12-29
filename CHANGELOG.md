@@ -32,6 +32,7 @@ aib sync                                  # optional: one line in docs/session-p
 - **The skill trigger eval counted a failed call as a wrong answer** (`tests/manual/skill_trigger_eval.sh`, for developing aib). A run whose calls all hit the usage limit looked like a model below the threshold.
   - Failed calls are in no score. The summary line gives their number (`| no verdict: 1 of 4 calls failed`), and the exit code is 3: run it again.
   - Exit codes: 0 met, 1 below the threshold, 2 a global config file changed, 3 no verdict, 4 wrong options or no barrack (no client is called). With two clients, 1 goes before 3.
+  - A client that ends with an error after its answer is a failed call, too. A relative `--out` works, and `--clients` without a client is a wrong option.
   - `--only` with an unknown ID ended with 0 without a call, an unknown client name called Codex, and a Mac without `~/.aib/barracks.json` always stopped with 2.
   - The result folder has `conditions.txt`: the aib and client versions, the model and the times.
 

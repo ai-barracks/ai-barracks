@@ -14,7 +14,7 @@ bad=0
 fail() { echo "FAIL: $1"; bad=$((bad + 1)); }
 
 # STUB_CLAUDE / STUB_CODEX: skill (learning-mode runs) | none (an answer, no skill) | error
-# (the call fails) | config (as skill, and a global config file changes meanwhile).
+# (the call fails) | late (as skill, but the client ends with an error after its last event) | config (as skill, and a global config file changes meanwhile).
 cat > "$TMP/bin/claude" <<'STUB'
 #!/bin/bash
 [ "${1:-}" != --version ] || { echo "9.9.1 (Claude Code)"; exit 0; }
@@ -22,6 +22,8 @@ echo claude >> "$CALLS"
 echo '{"type":"system","subtype":"init","session_id":"stub","model":"stub-model"}'
 case "$STUB_CLAUDE" in
     error) echo '{"type":"result","is_error":true,"result":"usage limit (429)"}'; exit 1 ;;
+    late) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"learning-mode"}}]}}'
+          echo '{"type":"result","subtype":"success","result":"ok"}'; exit 7 ;;
     config) mkdir -p "$HOME/.claude"; echo '{"changed":true}' > "$HOME/.claude/settings.json" ;;
 esac
 [ "$STUB_CLAUDE" = none ] || echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Skill","input":{"skill":"learning-mode"}}]}}'
@@ -35,6 +37,7 @@ echo '{"type":"thread.started","thread_id":"stub"}'
 [ "$STUB_CODEX" != error ] || { echo '{"type":"turn.failed","error":{"message":"429"}}'; exit 1; }
 [ "$STUB_CODEX" = none ] || echo '{"type":"item.completed","item":{"type":"command_execution","command":"cat skills/learning-mode/SKILL.md"}}'
 echo '{"type":"turn.completed"}'
+[ "$STUB_CODEX" != late ] || exit 7
 STUB
 printf '#!/bin/sh\necho "no init today" >&2\nexit 1\n' > "$TMP/bin/aib-broken"
 chmod +x "$TMP/bin"/*
@@ -71,5 +74,15 @@ expect "unknown option" 4 0 --bogus
 expect "an option without its value" 4 0 --clients claude --only
 expect "unknown client" 4 0 --clients claude,gemini --only L1
 expect "aib init fails" 4 0 --aib "$TMP/bin/aib-broken" --clients claude --only L1
+expect "no client in --clients" 4 0 --clients ' ' --only L1
+expect "only commas in --clients" 4 0 --clients ' , ' --only L1
+STUB_CLAUDE=late STUB_CODEX=late expect "a client that ends with an error after its answer" 3 2 --clients claude,codex --only L1
+says "error after the answer" "codex: learn+ 0/0 | no verdict: 1 of 1 calls failed"
+grep -qE $'^claude\tL1\tlearn\\+\tx' "$TMP/out-$n/results.tsv" || fail "the call counts: $(cat "$TMP/out-$n/results.tsv")"
+# A relative --out: the clients run in another folder.
+mkdir -p "$TMP/cwd"; n=$((n + 1)); : > "$CALLS"; rc=0
+( cd "$TMP/cwd" && /bin/bash "$EVAL" --out results --clients claude --only L1 ) > "$TMP/$n.out" 2> "$TMP/$n.err" || rc=$?
+[ "$rc" = 0 ] && [ "$(wc -l < "$CALLS" | tr -d ' ')" = 1 ] && [ -s "$TMP/cwd/results/records/claude-L1.jsonl" ] && [ -s "$TMP/cwd/results/results.tsv" ] \
+    && echo "PASS: a relative --out → exit 0, 1 call" || fail "a relative --out: exit $rc, $(tail -2 "$TMP/$n.err" | tr '\n' ' ')"
 [ "$bad" = 0 ] || { echo "$bad failed"; exit 1; }
 echo "ALL PASS"
