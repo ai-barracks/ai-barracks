@@ -117,13 +117,40 @@ _check_open_changes() {
     _check_git_look status --porcelain --untracked-files=normal --ignore-submodules=dirty -- . "${_AIB_CHECK_NOT_CODE[@]}"
 }
 
-# _check_git: {head, dirty} of this barrack's folder; null outside a repository, before the
+# How much not committed content is read for the id below: beyond it (data, a folder of packages
+# nobody ignored) a check and a handoff would wait for the copy.
+_AIB_CHECK_TREE_MAX_BYTES=104857600
+_AIB_CHECK_TREE_MAX_FILES=5000
+
+# _check_tree: one id for what this barrack's folder holds now, new files included and the
+# records of aib left out: the git tree it would be if all of it were committed. The same
+# content has the same id, committed or not. Made in a temporary index and object folder, so
+# .git stays as it is; that is also why its objects are not looked up (git would touch their
+# times). The records go out afterwards: naming an ignored SESSIONS.md to `git add` is an error.
+# Prints nothing when git cannot say, or when there is too much to read.
+_check_tree() (
+    local tmp="" index prefix
+    prefix="$(_check_git_look rev-parse --show-prefix)" && index="$(_check_git_look rev-parse --path-format=absolute --git-path index)" || return 0
+    _check_git_look ls-files -z -m -o --exclude-standard -- . | B="$_AIB_CHECK_TREE_MAX_BYTES" F="$_AIB_CHECK_TREE_MAX_FILES" \
+        perl -0ne 'chomp; $n++; $s += (lstat $_)[7] // 0; END { exit($s > $ENV{B} || $n > $ENV{F} ? 1 : 0) }' || return 0
+    trap '[ -z "$tmp" ] || rm -rf "$tmp"' EXIT   # copies of files nobody committed: not left behind
+    tmp="$(mktemp -d)" && mkdir "$tmp/objects" || return 0
+    # -p: git trusts an entry only when it is older than the index file.
+    [ ! -e "$index" ] || cp -p "$index" "$tmp/index" || return 0
+    export GIT_INDEX_FILE="$tmp/index" GIT_OBJECT_DIRECTORY="$tmp/objects"
+    _check_git_look -c core.splitIndex=false -c core.looseCompression=0 add -A -- . \
+        && _check_git_look -c core.splitIndex=false rm -r -f -q --cached --ignore-unmatch -- sessions SESSIONS.md >/dev/null \
+        && _check_git_look -c core.splitIndex=false write-tree --missing-ok ${prefix:+--prefix="$prefix"} || return 0
+)
+
+# _check_git: {head, dirty, tree} of this barrack's folder; null outside a repository, before the
 # first commit, or when git cannot say. Changes elsewhere in the repository do not count.
 _check_git() {
-    local head open dirty=false
+    local head open dirty=false tree
     head="$(_check_git_look rev-parse -q --verify HEAD)" && open="$(_check_open_changes)" || { echo null; return 0; }
     [ -z "$open" ] || dirty=true
-    printf '{"head":"%s","dirty":%s}\n' "$head" "$dirty"
+    tree="$(_check_tree)"
+    printf '{"head":"%s","dirty":%s,"tree":%s}\n' "$head" "$dirty" "$([ -n "$tree" ] && printf '"%s"' "$tree" || echo null)"
 }
 
 # _check_code_changed <commit> [commit]: 0 when the barrack's files differ between the two, or
@@ -148,16 +175,22 @@ _check_own_filter() {
 # _check_run_note <sid> <check>: what a handoff adds to the Check it hands over when the code has
 # changed since aib ran it. Nothing when it has not, when that is not known (a record of aib
 # 1.17 or older), or when the record is not of that Check: the session may have another one by
-# now. A check on uncommitted changes may be followed by the commit of just those, so then only
-# the new commit is said, not that the code is another one.
+# now. Without the content's id (1.18.0, or too much to read) a check on uncommitted changes may
+# be followed by the commit of just those, so then only the new commit is said, not that the code
+# is another one.
 _check_run_note() {
-    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" line="" check
+    local rec="$_AIB_CHECK_RUNS_DIR/${1}.json" head="" dirty="" tree="" now="" line="" check
     [ -f "$rec" ] && [ ! -L "$rec" ] || return 0
-    { read -r head; read -r dirty; IFS= read -r line; } \
-        <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, .check_line' "$rec" 2>/dev/null)" || return 0
+    { read -r head; read -r dirty; read -r tree; IFS= read -r line; } \
+        <<<"$(jq -r 'select(.check_line != null and .git != null) | .git.head, .git.dirty, (.git.tree // "-"), .check_line' "$rec" 2>/dev/null)" || return 0
     check="$(_aib_header_field "sessions/${1}.md" Check 2>/dev/null)" || return 0
     [ -n "$line" ] && [[ "$check" == *"$line"* ]] && [[ "$2" == *"$line"* ]] && [[ "$head" =~ ^[0-9a-f]{40,64}$ ]] || return 0
     ! _check_own_filter || return 0
+    # The content itself, when both sides have it (1.18.1).
+    if [[ "$tree" =~ ^[0-9a-f]{40,64}$ ]] && now="$(_check_tree)" && [ -n "$now" ]; then
+        [ "$tree" = "$now" ] || echo "확인한 뒤 코드가 바뀜"
+        return 0
+    fi
     if [ "$dirty" = false ]; then
         # Clean then, so a file that git does not know yet is new since.
         if _check_code_changed "$head" || { _check_git_look rev-parse -q --verify "$head^{commit}" >/dev/null \

@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.18.1] - 2026-12-30
+
+A check that ran on uncommitted changes is now told apart from the code of later, too.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+### Fixed
+- **`aib handoff` said nothing when the code changed after a check on uncommitted changes.** 1.18.0 kept only the commit and whether there were uncommitted changes, so an edit after such a check went unnoticed until the next commit, and a commit of the very code that was checked was reported as a new commit. In a barrack that always has something uncommitted, that is every check.
+  - `aib check run` now keeps `git.tree` too: the git tree ID of what the folder held just before the command, uncommitted and new files included, without `sessions/` and `SESSIONS.md`. A handoff compares it with the folder as it is now.
+  - Edited since: `(aib check run: 확인한 뒤 코드가 바뀜)`, committed or not. The same content committed, or an edit that was undone: nothing is said.
+  - It is made in a temporary index and object folder that is removed again. `.git` stays as it is.
+  - `git.tree` is `null` when git cannot say, for example with a file it cannot read or a nested repository without a commit, and when more than 100 MB or 5,000 files are not committed. Then, and for records of 1.18.0, the handoff says what 1.18.0 said.
+- **`tests/test_check_git.sh` waited forever when its input was an open terminal or pipe.** Its stand-in for `jq` also caught a call that reads no input.
+
+### Known limits
+- As before: a file that the check itself makes, and that git does not ignore, counts as a change after it. Put what a check makes into `.gitignore`. Now this is also so after a check on uncommitted changes.
+- As before: only the barrack's own folder is looked at, not another repository that the check tests.
+- Files changed by Git LFS are read through its filter, as `git add` does, so LFS may keep a copy of a new one in its own store.
+
 ## [1.18.0] - 2026-12-29
 
 aib writes a line of the session record itself, and says when something it hands on is old: what an earlier session wrote, and a check whose code has changed since.
