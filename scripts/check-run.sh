@@ -142,7 +142,7 @@ _check_content() {
         my ($bytes, $whole, @files, %seen, %linked) = (0, 0);
         # A file git still lists behind a folder that is a link now is gone, as for git.
         sub linked { my $d = shift; $d =~ s{/[^/]*\z}{} or return 0; $linked{$d} //= (-l $d || linked($d)) ? 1 : 0 }
-        $/ = "\0";
+        binmode STDIN; $/ = "\0";
         while (my $f = <STDIN>) {
             chomp $f;
             if ($f eq "") { $whole = 1; last }
