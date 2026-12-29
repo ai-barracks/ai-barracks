@@ -311,12 +311,13 @@ _rules_candidates_json() {
 }
 
 _rules_files_with_corrections() {
-    local f any=false
-    for f in sessions/*.md; do [ -f "$f" ] && { any=true; break; }; done
-    $any || return 0
+    local f files=()
+    # No links: awk would open them, and behind one there may be something that never ends.
+    for f in sessions/*.md; do [ -f "$f" ] && [ ! -L "$f" ] && files+=("$f"); done
+    [ "${#files[@]}" -gt 0 ] || return 0
     awk 'FNR == 1 { s = 0 }
          /^## / { s = ($0 ~ /^## Corrections[[:space:]]*$/) }
-         s && /^[[:space:]]*[-*][[:space:]]/ { print FILENAME; nextfile }' sessions/*.md 2>/dev/null || true
+         s && /^[[:space:]]*[-*][[:space:]]/ { print FILENAME; nextfile }' "${files[@]}" 2>/dev/null || true
 }
 
 _rules_candidate() {  # <json> <id> → the candidate, or nothing

@@ -169,6 +169,17 @@ OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fa
 echo "$OUT" | grep -q '바깥' && fail "what a link points to was given to the agent: $(echo "$OUT" | grep '바깥')"
 [ -L sessions/claude-20000101-000000-dddddddd.violations ] && [ -f agent.yaml ] && [ ! -e agent.yaml.delivered ] || fail "a link or a folder was taken for a delivered file"
 rm -rf sessions/claude-20000101-00000*
+# A name with spaces is not one of aib's, and must not be taken apart into other files.
+rm -f sessions/*.md; mkdir "sessions/old notes.txt extra.violations"; echo '바깥 메모' > notes.txt
+echo '바깥 메모' > "sessions/old notes.txt more.violations"; write_session "sessions/old notes.txt more.md" '- 바깥 결정' '- 바깥 비밀' '' '' interrupted
+OUT="$(AIB_LIVE_PID=$HOLDER_PID "$AIB_BIN" hook start claude 2>/dev/null)" || fail "hook start failed beside a name with spaces"
+echo "$OUT" | grep -q '바깥' && fail "a file that is not a session's was given to the agent: $(echo "$OUT" | grep '바깥')"
+[ -f notes.txt ] && [ ! -e notes.txt.delivered ] && [ -f "sessions/old notes.txt more.violations" ] || fail "a file that is not a session's was renamed"
+rm -rf notes.txt sessions/old*
+# Behind a link there may be something that never ends.
+rm -f sessions/*.md; mkfifo "$TMP/outside/waits"; ln -s "$TMP/outside/waits" sessions/claude-20000101-000000-dddddddd.md
+AIB_LIVE_PID=$HOLDER_PID perl -e 'alarm shift; exec @ARGV' 20 "$AIB_BIN" hook start claude >/dev/null 2>&1 || fail "hook start waits for what is behind a link (exit $?)"
+rm -f sessions/claude-20000101-*
 pass "hook start: violations are shown as a past record; links and folders are not read"
 
 # --- hook start: the last lines of an unfinished session, marked the same way ---

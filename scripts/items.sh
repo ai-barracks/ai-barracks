@@ -28,7 +28,7 @@ _aib_items_json() {
     local files=() f limit=()
     [ ! -L sessions ] || { log_err "aib items: sessions is a link"; return 1; }
     [ ! -e sessions ] || { [ -r sessions ] && [ -x sessions ]; } || { log_err "aib items: sessions cannot be read"; return 1; }
-    for f in sessions/*.md; do [ -f "$f" ] && files+=("$f"); done
+    for f in sessions/*.md; do [ -f "$f" ] && [ ! -L "$f" ] && files+=("$f"); done
     [ -z "${2:-}" ] || limit=(perl -e 'alarm shift; exec @ARGV' "$2")
     ${limit[@]+"${limit[@]}"} "${AIB_PERL:-perl}" "$(_aib_items_script)" "$1" ${files[@]+"${files[@]}"} \
         | jq -c --arg p "$(pwd -P)" --arg n "$(basename "$(pwd -P)")" '{schema, barrack: {name: $n, path: $p}} + .'
