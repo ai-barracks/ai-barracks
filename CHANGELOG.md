@@ -15,7 +15,7 @@ brew update && brew upgrade ai-barracks   # or: aib update
   - `aib check run` now keeps `git.content` too: a SHA-256 of what the folder held just before the command, uncommitted and new files included, without `sessions/`, `SESSIONS.md` and ignored files. A handoff compares it with the folder as it is now.
   - Edited since: `(aib check run: 확인한 뒤 코드가 바뀜)`, committed or not. The same content committed, or an edit that was undone: nothing is said.
   - git only lists the files and aib reads them. Nothing is copied, and no hook or filter runs for it.
-  - It is `null` when a file cannot be read, when a submodule or another repository is inside, and for a folder of more than 200 MB or 20,000 files. Then, and for records of 1.18.0, the handoff says what 1.18.0 said.
+  - It is `null` when a file or folder cannot be read, when a submodule or another repository is inside, and for a folder of more than 200 MB or 20,000 files. When the record or the folder as it is now has none, the handoff says what 1.18.0 said.
 - **`tests/test_check_git.sh` waited forever when its input was an open terminal or pipe.** Its stand-in for `jq` also caught a call that reads no input.
 
 ### Known limits

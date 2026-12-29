@@ -108,8 +108,11 @@ _AIB_CHECK_NOT_CODE=(':(exclude)sessions' ':(exclude)SESSIONS.md')
 
 # _check_git_look <git argument>...: git that only looks. It starts nothing that the
 # repository's own settings name (a monitor, a hook), fetches nothing and writes nothing.
-_check_git_look() {
-    GIT_NO_LAZY_FETCH=1 git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@" 2>/dev/null
+_check_git_look() { _check_git_heard "$@" 2>/dev/null; }
+
+# _check_git_heard <git argument>...: the same, with what git says about it.
+_check_git_heard() {
+    GIT_NO_LAZY_FETCH=1 GIT_LITERAL_PATHSPECS=0 git --no-optional-locks -c core.fsmonitor=false -c core.hooksPath=/dev/null "$@"
 }
 
 # _check_open_changes: what is not committed in this barrack's folder, new files included.
@@ -124,30 +127,39 @@ _AIB_CHECK_CONTENT_MAX_FILES=20000
 # _check_content: one id (SHA-256) for what this barrack's folder holds now: names, bytes, links
 # and the right to run, of every file that git knows or would add, committed or not. git only
 # lists the files; they are read as they are, so no filter or hook runs, nothing is copied and
-# a flag in the index hides nothing. Prints nothing when that cannot be told: a file that cannot
-# be read, a submodule or another repository inside, or too much to read.
+# a flag in the index hides nothing. Prints nothing when that cannot be told: a file or folder
+# that cannot be read, a submodule or another repository inside, or too much to read.
 _check_content() {
     local id
-    id="$(_check_git_look ls-files -z -c -o --exclude-standard -- . "${_AIB_CHECK_NOT_CODE[@]}" | perl -MDigest::SHA=sha256 -e '
-        use strict; use warnings; use Errno;
+    # An empty name ends the list, only when git is done and had nothing to say: a folder that it
+    # cannot open is a warning to git, and no error.
+    id="$({ said="$(_check_git_heard ls-files -z -c -o --exclude-standard -- . "${_AIB_CHECK_NOT_CODE[@]}" 2>&1 >&3)" \
+            && [ -z "$said" ] && printf '\0'; } 3>&1 | perl -MDigest::SHA=sha256 -e '
+        use strict; use warnings; use Errno; use Fcntl;
         my ($max_bytes, $max_files) = @ARGV;
-        my ($bytes, @files, %seen, %linked) = (0);
+        my ($bytes, $whole, @files, %seen, %linked) = (0, 0);
         # A file git still lists behind a folder that is a link now is gone, as for git.
         sub linked { my $d = shift; $d =~ s{/[^/]*\z}{} or return 0; $linked{$d} //= (-l $d || linked($d)) ? 1 : 0 }
         $/ = "\0";
         while (my $f = <STDIN>) {
             chomp $f;
+            if ($f eq "") { $whole = 1; last }
             next if $seen{$f}++ || linked($f);
             my @s = lstat $f or ($!{ENOENT} || $!{ENOTDIR} ? next : exit 1);
             my $kind = -l _ ? "link" : -f _ ? ($s[2] & 0100 ? "run" : "file") : exit 1;
-            push @files, [$f, $kind];
+            push @files, [$f, $kind, "@s[0, 1, 2, 7]"];
             exit 1 if ($bytes += $s[7]) > $max_bytes || @files > $max_files;
         }
+        exit 1 unless $whole;
         my $all = Digest::SHA->new(256);
         for (sort { $a->[0] cmp $b->[0] } @files) {
-            my ($f, $kind) = @$_; my $sum;
+            my ($f, $kind, $was) = @$_; my ($in, $sum);
             if ($kind eq "link") { $sum = sha256(readlink($f) // exit 1) }
-            else { open(my $in, "<:raw", $f) or exit 1; $sum = Digest::SHA->new(256)->addfile($in)->digest }
+            else {
+                # Still the file that was looked at, and no wait when it is a pipe by now.
+                sysopen($in, $f, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) && join(" ", (stat $in)[0, 1, 2, 7]) eq $was or exit 1;
+                $sum = Digest::SHA->new(256)->addfile($in)->digest;
+            }
             $all->add("$kind $f\0", $sum);
         }
         print $all->hexdigest' "$_AIB_CHECK_CONTENT_MAX_BYTES" "$_AIB_CHECK_CONTENT_MAX_FILES" 2>/dev/null)" || return 0

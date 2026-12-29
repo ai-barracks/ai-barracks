@@ -78,7 +78,10 @@ echo B > src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json
 git update-index --assume-unchanged src/a.txt; git update-index --skip-worktree SESSIONS.md
 [ "$(handed)" = "$line" ] && pass "only a flag in the index: nothing is said" || fail "index flags: $(handed)"
 echo C > src/a.txt; [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "an edit that such a flag hides from git: it says so" || fail "hidden edit: $(handed)"
-git update-index --no-assume-unchanged src/a.txt; git update-index --no-skip-worktree SESSIONS.md; git checkout -q -- src/a.txt
+git update-index --no-assume-unchanged src/a.txt; git update-index --no-skip-worktree SESSIONS.md
+echo B > src/a.txt; git update-index --skip-worktree src/a.txt; [ "$(handed)" = "$line" ] || fail "skip-worktree alone: $(handed)"
+echo C > src/a.txt; [ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "skip-worktree hides none either" || fail "skip-worktree: $(handed)"
+git update-index --no-skip-worktree src/a.txt; git checkout -q -- src/a.txt
 # Names, links and the right to run are content too; line ends are taken as they are.
 for change in 'chmod +x src/a.txt' 'mv src/new.txt src/new2.txt' 'ln -sf /nowhere src/link' 'rm src/a.txt'; do
     echo new > src/new.txt; ln -sf a.txt src/link; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; eval "$change"
@@ -94,14 +97,25 @@ big() { perl -e 'open my $f, ">", $ARGV[0] or die; truncate $f, 201 * 1048576' "
 big src/big; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
 none && [ "$(handed)" = "$line" ] && pass "over 200 MB: not read" || fail "big: $(rec .git) $(handed)"
 rm src/big; big sessions/big; run; [[ "$(rec .git.content)" != null ]] && pass "a large file under sessions/ is not in the way" || fail "big record: $(rec .git)"
-rm sessions/big; mkdir src/nest; git -C src/nest init -q .; echo n > src/nest/n; run
+rm sessions/big; mkdir src/many; perl -e 'for (1..20000) { open my $f, ">", "src/many/$_" or die }'; run
+none && pass "over 20,000 files: no content" || fail "many files: $(rec .git)"
+rm -rf src/many; mkdir src/nest; git -C src/nest init -q .; echo n > src/nest/n; run
 none && pass "another repository inside: no content" || fail "nested: $(rec .git)"
 rm -rf src/nest; echo s > src/secret.txt; chmod 000 src/secret.txt; run
 none || [ "$(id -u)" = 0 ] && pass "a file that cannot be read: no content" || fail "unreadable: $(rec .git)"
 chmod 600 src/secret.txt; rm src/secret.txt
+mkdir src/locked; echo l > src/locked/l; echo d > src/dirty.txt; chmod 000 src/locked; run
+none || [ "$(id -u)" = 0 ] && pass "a new folder that cannot be opened: no content, though git lists the rest" || fail "locked folder: $(rec .git)"
+chmod 700 src/locked; rm -rf src/locked src/dirty.txt
 # An id that is none is not compared.
-run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; jq '.git.content += "0"' sessions/.checks/runs/s1.json > "$TMP/m" && cp "$TMP/m" sessions/.checks/runs/s1.json
-[ "$(handed)" = "$line" ] && pass "an id of a wrong length: not compared" || fail "wrong id: $(handed)"
+run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; cp sessions/.checks/runs/s1.json "$TMP/run.json"
+for cut in 40 63 65; do
+    jq --argjson n "$cut" '.git.content = (.git.content + "0")[:$n]' "$TMP/run.json" > sessions/.checks/runs/s1.json
+    [ "$(handed)" = "$line" ] && pass "an id of $cut digits: not compared" || fail "id of $cut digits: $(handed)"
+done
+# How the caller has git read paths does not bring aib's records in.
+GIT_LITERAL_PATHSPECS=1 run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+[ "$(rec .git.dirty)" = false ] && [ "$(GIT_LITERAL_PATHSPECS=1 handed)" = "$line" ] && pass "with GIT_LITERAL_PATHSPECS too" || fail "literal pathspecs: $(rec .git) $(GIT_LITERAL_PATHSPECS=1 handed)"
 # The agent put its own words around aib's result; or replaced it.
 run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; echo four > src/a.txt
 sed -i.bak "s/^\(- \*\*Check\*\*: .*\)$/\1 · 화면 확인 → 통과/" sessions/s1.md
@@ -156,14 +170,19 @@ git checkout -q -- src/a.txt
 # --- 4. Looking at the code runs no program that the repository names -----------------------------
 prog() { printf '#!/bin/sh\necho ran >> "%s/ran"\n%s\n' "$TMP" "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
 prog monitor 'exit 1'; prog hook 'exit 0'; prog clean 'cat'
+# A hook that the settings name (git 2.54 and later; an older git does not know it).
+printf '#!/bin/sh\necho ran >> "%s/ran2"\n' "$TMP" > "$TMP/hook2"; chmod +x "$TMP/hook2"; git config hook.own.event post-index-change; git config hook.own.command "$TMP/hook2"
+echo h > src/h.txt; git add src/h.txt; git reset -q; rm src/h.txt; [ -s "$TMP/ran2" ] || echo "(this git runs no hook from the settings: $(git --version))"
+: > "$TMP/ran2"; echo changed > src/a.txt; run; handed >/dev/null
+[ ! -s "$TMP/ran2" ] && pass "no hook that the settings name runs" || fail "a hook from the settings ran $(wc -l < "$TMP/ran2") times"
+git config --remove-section hook.own; git checkout -q -- src/a.txt
 : > "$TMP/ran"; git config core.fsmonitor "$TMP/monitor"; mkdir -p "$TMP/hooks"; cp "$TMP/hook" "$TMP/hooks/post-index-change"; git config core.hooksPath "$TMP/hooks"
-git config hook.own.event post-index-change; git config hook.own.command "$TMP/hook"
 git status >/dev/null 2>&1; [ -s "$TMP/ran" ] || fail "the fixture's fsmonitor does not run at all"
 : > "$TMP/ran"; touch src/a.txt; run; [ "$(rec .git.dirty)" = false ] || fail "with fsmonitor: $(rec .git)"
 [ ! -s "$TMP/ran" ] && pass "aib check run does not start the repository's fsmonitor" || fail "check run started it $(wc -l < "$TMP/ran") times"
 : > "$TMP/ran"; touch src/a.txt; echo changed > src/a.txt; got="$(handed)"
 [ ! -s "$TMP/ran" ] && [[ "$got" == *"$CHANGED)" ]] && pass "nor does a handoff" || fail "handoff started it $(wc -l < "$TMP/ran") times: $got"
-git config --unset core.fsmonitor; git config --unset core.hooksPath; git config --remove-section hook.own
+git config --unset core.fsmonitor; git config --unset core.hooksPath
 # A filter has to run to compare a file, so a handoff of a repository that brings its own compares nothing.
 for where in local included; do
     git checkout -q -- src/a.txt
