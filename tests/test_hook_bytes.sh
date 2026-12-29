@@ -51,6 +51,15 @@ printf '#!/bin/sh\n[ $# -gt 0 ] || exit 1\nexec /usr/bin/mktemp "$@"\n' > "$TMP/
 rc=0; PATH="$TMP/bin:$PATH" start "$U1" startup > "$TMP/nocopy" || rc=$?
 [ "$rc" = 0 ] && grep -q '^\[AIB POLICY\]' "$TMP/nocopy" && [ "$(cat "$F")" = 'not a number' ] \
     && pass "no room for the copy: the session starts as usual" || fail "no room for the copy: exit $rc, $(wc -c < "$TMP/nocopy") bytes, file '$(cat "$F")'"
+# The disk is full halfway: the copy is short, so its size is not the text's. The text is whole.
+rm -f "$F"; start "$U1" startup > /dev/null; n="$(cat "$F")"
+ROOT="${AIB%/bin/aib}" /bin/bash -c '_AIB_MD_AWK=x; . "$ROOT/scripts/context-diet.sh"; trap "" XFSZ; ulimit -f 8
+    set -eo pipefail; head -c 300000 /dev/zero | tr "\\0" x | _aib_hook_measured' 2>/dev/null | wc -c | tr -d ' ' > "$TMP/full"
+[ "$(cat "$TMP/full")" = 300000 ] && [ "$(cat "$F")" = "$n" ] && pass "a copy cut short is no size, and the text is whole" || fail "cut copy: $(cat "$TMP/full") of 300000 bytes went on, file '$(cat "$F")' (was $n)"
+# Whoever reads the text stops early: the session is made all the same.
+before="$(ls sessions/*.md | wc -l)"; echo old > "$F"
+start "33333333-3333-4333-8333-333333333333" startup | head -c 10 > /dev/null
+[ "$(ls sessions/*.md | wc -l)" -gt "$before" ] && [ "$(cat "$F")" = old ] && pass "a reader that stops early: no size either" || fail "reader stopped early: $(ls sessions/*.md | wc -l) files (before $before), file '$(cat "$F")'"
 rm -f "$F"; mkdir "$F" "$F/x"
 rc=0; start "$U1" startup > "$TMP/dir" || rc=$?
 [ "$rc" = 0 ] && grep -q '^\[AIB POLICY\]' "$TMP/dir" && pass "a folder in the way: the session starts as usual" || fail "a folder in the way: exit $rc"

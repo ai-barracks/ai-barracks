@@ -4,8 +4,10 @@
 # an ad-hoc script that could damage the record. No other byte of the file changes. When
 # it is not certain which session or which place is meant, nothing is written.
 
-_AIB_SESSION_LOG_TRIES=20      # the file changed between reading and replacing it
-_AIB_SESSION_LOCK_WAIT=90      # seconds; longer than an abandoned lock lives (a minute)
+_AIB_RECORDS_LOCK="sessions/.live/.records.lock"
+_AIB_RECORDS_WAIT=30           # seconds a command waits for its turn
+_AIB_HOOK_WAIT=0.2             # the end of a session: Claude may cut its hook off after a second
+_AIB_RECORD_TRIES=20           # the file changed between reading and replacing it
 
 _session_log_usage() {
     cat <<'EOT'
@@ -19,29 +21,103 @@ EOT
 }
 
 # --- One writer at a time ---------------------------------------------------------
-# _aib_session_locked <sid> <command>...: run it while no other aib command rewrites this
-# session's file. The lock is a folder, $_AIB_SESSION_LOCK_DIR for the command, which keeps
-# its temporary files there. One older than a minute was left by a command that was killed.
-# The agent's own edits know no lock: compare before you replace (_session_log_put).
-_aib_session_locked() (
-    lock="sessions/.live/.log-${1}"; me="$$-${RANDOM}${RANDOM}"; end=$(( $(date +%s) + _AIB_SESSION_LOCK_WAIT ))
-    shift
-    if [ -L sessions ] || [ -L sessions/.live ] || ! mkdir -p sessions/.live 2>/dev/null || [ ! -w sessions/.live ]; then
-        log_err "cannot write in sessions/.live"; exit 1
-    fi
-    until mkdir "$lock" 2>/dev/null; do
-        # Moved away first: of two that find it old only one gets it.
-        if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] && mv "$lock" "$lock.$me" 2>/dev/null; then
-            rm -rf "$lock.$me"; continue
-        fi
-        [ "$(date +%s)" -lt "$end" ] || { log_err "$lock is held by another command; try again"; exit 1; }
-        sleep 0.05
-    done
-    trap '[ "$(cat "$lock/owner" 2>/dev/null)" != "$me" ] || rm -rf "$lock"' EXIT
-    echo "$me" > "$lock/owner" || { rm -rf "$lock"; exit 1; }
-    _AIB_SESSION_LOCK_DIR="$lock"
+# aib's own writers of session records take turns: this command, `aib check run` and the end
+# of a session. The lock is the kernel's (flock) on one file per barrack that is never
+# removed. bash opens it as FD 9, a short perl locks it there, and it is held as long as
+# somebody has that open file: until the subshell ends, also when it is killed. So nothing
+# that lives on may be started under it. (`9>&-` before a function does not help: bash 3.2
+# keeps a copy that its children inherit.) The agent's own edits know no lock: compare before
+# you replace (_aib_record_edit).
+
+# _aib_records_lock <seconds>: take the lock in this subshell. 1: not in that time, 2: not here.
+_aib_records_lock() {
+    [ ! -L sessions ] && [ ! -L sessions/.live ] && mkdir -p sessions/.live 2>/dev/null || return 2
+    # An existing link, pipe or folder is not opened: that could wait forever.
+    [ ! -L "$_AIB_RECORDS_LOCK" ] && { [ -f "$_AIB_RECORDS_LOCK" ] || [ ! -e "$_AIB_RECORDS_LOCK" ]; } || return 2
+    { exec 9>>"$_AIB_RECORDS_LOCK"; } 2>/dev/null || return 2
+    perl -MFcntl=:flock -MErrno=EWOULDBLOCK,EINTR -MTime::HiRes=time,sleep -e '
+        open(my $f, ">&=", 9) or exit 2;
+        my $end = time + shift;
+        until (flock($f, LOCK_EX | LOCK_NB)) {
+            exit 2 unless $! == EWOULDBLOCK || $! == EINTR;
+            exit 1 if time >= $end;
+            sleep 0.02;
+        }' "$1" 2>/dev/null
+}
+
+# _aib_records_locked <command>...: run it in its turn, with a folder of its own for copies
+# in $_AIB_RECORDS_TMP that nobody else can read. Exit 1 without running it: no turn.
+_aib_records_locked() (
+    rc=0; _aib_records_lock "$_AIB_RECORDS_WAIT" || rc=$?
+    case "$rc" in
+        0) ;;
+        1) log_err "Another aib command is still writing in this barrack; try again"; exit 1 ;;
+        *) log_err "Cannot lock ${_AIB_RECORDS_LOCK}: not written"; exit 1 ;;
+    esac
+    umask 077
+    rm -rf sessions/.live/.records-tmp.*      # of a command that was killed: it had the lock
+    _AIB_RECORDS_TMP="$(mktemp -d sessions/.live/.records-tmp.XXXXXX)" || { log_err "Cannot write in sessions/.live"; exit 1; }
+    trap 'rm -rf "$_AIB_RECORDS_TMP"' EXIT
     "$@"
 )
+
+# _aib_records_turn <command>...: for a hook. It waits a moment only, and goes on without the
+# lock rather than leave a session open.
+_aib_records_turn() (
+    _aib_records_lock "$_AIB_HOOK_WAIT" || true
+    "$@"
+)
+
+# _aib_record_swap <as read> <file> <new>: put the new copy in place, with the file's mode,
+# only if the file is still as it was read. Exit 3: somebody changed it meanwhile. Compare
+# and rename are one process: microseconds.
+_aib_record_swap() {
+    perl -C0 -e '
+        my ($snap, $file, $new) = @ARGV;
+        sub slurp { open(my $h, "<:raw", $_[0]) or return undef; local $/; my $t = <$h>; return $t // "" }
+        my $was = slurp($snap) // exit 1;
+        my @st = stat $file or exit 3;
+        my $now = slurp($file) // exit 3;
+        exit 3 if $now ne $was;
+        chmod $st[2] & 07777, $new or exit 1;
+        rename($new, $file) or exit 1;' -- "$@"
+}
+
+# _aib_record_open <sid> <copy>: 0 when the session is still going, by its own header.
+_aib_record_open() {
+    local status
+    status="$(_aib_header_field "$2" Status 2>/dev/null)" || status=""
+    [ -n "$status" ] || { log_err "sessions/${1}.md has no single Status in its header: not written"; return 1; }
+    [ "$status" = active ] || { log_err "Session $1 is ${status}: its record is closed"; return 1; }
+    [ "$(_aib_seal_state "$1")" = none ] || { log_err "Session $1 has a seal: its record is closed"; return 1; }
+}
+
+# _aib_record_edit <sid> <edit> <argument>...: under _aib_records_locked, change the record of
+# a session that is still going. `<edit> <as read> <new> <argument>...` makes the new copy, or
+# says why not and fails. Somebody else's change meanwhile means starting again from the new
+# file. Exit 4: the session is over (or its file gone), 5: <edit> would not, 1: not written.
+_aib_record_edit() {
+    local sid="$1" edit="$2" file="sessions/${1}.md" d="$_AIB_RECORDS_TMP" try=0 rc; shift 2
+    while [ "$try" -lt "$_AIB_RECORD_TRIES" ]; do
+        [ "$try" = 0 ] || sleep 0.05
+        try=$((try + 1)); rc=0
+        if [ -L "$file" ] || ! cp "$file" "$d/snap" 2>/dev/null; then log_err "Cannot read $file"; return 4; fi
+        if ! _aib_record_open "$sid" "$d/snap" 2>"$d/why"; then rc=4
+        elif ! "$edit" "$d/snap" "$d/new" "$@" 2>"$d/why"; then rc=5; fi
+        if [ "$rc" != 0 ]; then
+            cmp -s "$d/snap" "$file" || continue      # read in the middle of a write
+            cat "$d/why" >&2; return "$rc"
+        fi
+        _aib_record_swap "$d/snap" "$file" "$d/new" || rc=$?
+        case "$rc" in
+            0) return 0 ;;
+            3) ;;
+            *) log_err "Could not write $file; it is as it was"; return 1 ;;
+        esac
+    done
+    log_err "$file keeps changing; not written, try again"
+    return 1
+}
 
 # --- Which session ------------------------------------------------------------------
 # _session_log_client: the client whose agent called this, the nearest one among the
@@ -77,8 +153,27 @@ _session_log_own() {
         claude) sid="$(_aib_hook_session claude "$conv")" || sid="" ;;
         codex)  [ -z "${CODEX_SESSION_ID:-}" ] || sid="$(_aib_codex_shell_sid)" || sid="" ;;
     esac
-    [ -n "$sid" ] || { log_err "Cannot tell which session this is: give --session <ID> (the [AIB SESSION] line at the start names it)"; return 1; }
+    if [ -z "$sid" ] || { [ "$client" = claude ] && ! _session_log_certain "$sid" "$conv"; }; then
+        log_err "Cannot tell which session this is: give --session <ID> (the [AIB SESSION] line at the start names it)"; return 1
+    fi
     echo "$sid"
+}
+
+# _session_log_certain <sid> <conversation>: 0 when no other session of this Claude process
+# may be the one that asks. One that aib 1.17.0 or older started has no conversation on
+# record, so it cannot be told from this one, unless the conversation names this one.
+_session_log_certain() {
+    local own pid f
+    [ -z "$2" ] || [ "$(_aib_sidecar_field "$1" conversation)" != "$2" ] || return 0
+    read -r pid _ <<<"$(_aib_anchor_pid claude)"
+    own="${pid}|$(_aib_lstart "$pid")"
+    # One file at a time: a damaged one must not hide the rest.
+    for f in sessions/.live/*.status; do
+        [ "$f" != "sessions/.live/${1}.status" ] || continue
+        ! jq -e --arg o "$own" '"\(.pid // "")|\(.lstart // "")" == $o and .event != "SessionEnd"
+            and (.superseded_by // "") == "" and (.conversation // "") == ""' "$f" >/dev/null 2>&1 || return 1
+    done
+    return 0
 }
 
 # --- What and where -------------------------------------------------------------------
@@ -115,59 +210,33 @@ _session_log_place() {
     return 1
 }
 
-# _session_log_put <as read> <file> <new> <line number> <line>: write the copy with the line
-# after that line number, and put it in place only if the file is still as it was read.
-# Exit 3: somebody changed it meanwhile. Compare and rename are one process: microseconds.
-_session_log_put() {
+# _session_log_line <section> <text>: the line as it is written.
+_session_log_line() {
+    case "$1" in
+        Log|Retries) printf -- '- [%s] %s\n' "$(date +%H:%M)" "$2" ;;
+        *)           printf -- '- %s\n' "$2" ;;
+    esac
+}
+
+# _session_log_insert <as read> <new> <section> <line>: an edit for _aib_record_edit.
+_session_log_insert() {
+    local at
+    at="$(_session_log_place "$1" "$3")" || return 1
     perl -C0 -e '
-        my ($snap, $file, $new, $at, $line) = @ARGV;
-        sub slurp { open(my $h, "<:raw", $_[0]) or return undef; local $/; my $t = <$h>; return $t // "" }
-        my $was = slurp($snap) // exit 1;
-        my @l = $was =~ /[^\n]*\n|[^\n]+\z/g;
+        my ($snap, $new, $at, $line) = @ARGV;
+        open(my $i, "<:raw", $snap) or exit 1;
+        my @l = <$i>;
         my $nl = $l[0] =~ /\r\n\z/ ? "\r\n" : "\n";
         splice(@l, $at, 0, $l[$at - 1] =~ /\n\z/ ? "$line$nl" : "$nl$line");
         open(my $o, ">:raw", $new) or exit 1;
-        print $o @l or exit 1; close($o) or exit 1;
-        my @st = stat $file or exit 3;
-        chmod $st[2] & 07777, $new or exit 1;
-        my $now = slurp($file) // exit 3;
-        exit 3 if $now ne $was;
-        rename($new, $file) or exit 1;' -- "$@"
+        print $o @l or exit 1; close($o) or exit 1;' -- "$1" "$2" "$at" "$4" || { log_err "Could not write a copy of the record"; return 1; }
 }
 
-# _session_log_open <sid> <copy>: 0 when the session is still going, by its own header.
-_session_log_open() {
-    local status
-    status="$(_aib_header_field "$2" Status 2>/dev/null)" || status=""
-    [ -n "$status" ] || { log_err "sessions/${1}.md has no single Status in its header: not written"; return 1; }
-    [ "$status" = active ] || { log_err "Session $1 is ${status}: its record is closed"; return 1; }
-    [ "$(_aib_seal_state "$1")" = none ] || { log_err "Session $1 has a seal: its record is closed"; return 1; }
-}
-
-# _session_log_append <sid> <section> <text>: under the lock. A copy is checked and
-# extended; a change by somebody else meanwhile means starting again from the new file.
 _session_log_append() {
-    local sid="$1" section="$2" text="$3" file="sessions/${1}.md" d="$_AIB_SESSION_LOCK_DIR" try=0 at line rc
-    while [ "$try" -lt "$_AIB_SESSION_LOG_TRIES" ]; do
-        try=$((try + 1))
-        cp "$file" "$d/snap" 2>/dev/null || { log_err "Cannot read $file"; return 1; }
-        if ! at="$(_session_log_open "$sid" "$d/snap" 2>"$d/why" && _session_log_place "$d/snap" "$section" 2>"$d/why")"; then
-            cmp -s "$d/snap" "$file" || continue      # read in the middle of a write
-            cat "$d/why" >&2; return 1
-        fi
-        case "$section" in
-            Log|Retries) line="- [$(date +%H:%M)] $text" ;;
-            *)           line="- $text" ;;
-        esac
-        rc=0; _session_log_put "$d/snap" "$file" "$d/new" "$at" "$line" || rc=$?
-        case "$rc" in
-            0) echo "${section}에 적음: $file"; printf '%s\n' "$line"; return 0 ;;
-            3) sleep 0.05 ;;
-            *) log_err "Could not write $file; it is as it was"; return 1 ;;
-        esac
-    done
-    log_err "$file keeps changing; not written, try again"
-    return 1
+    local line
+    line="$(_session_log_line "$2" "$3")"
+    _aib_record_edit "$1" _session_log_insert "$2" "$line" || return 1
+    echo "${2}에 적음: sessions/${1}.md"; printf '%s\n' "$line"
 }
 
 cmd_sessions_log() {
@@ -188,12 +257,12 @@ cmd_sessions_log() {
     text="$(_session_log_fold "$text")" || rc=$?
     [ "$rc" = 0 ] || { log_err "The text is not UTF-8: not written"; return 1; }
     [ -n "$text" ] || { log_err "No text to write"; _session_log_usage >&2; return 1; }
-    ! _session_log_opens "- $text" || { log_err "The text opens a code block or a comment (<!-- goes in backticks): not written"; return 1; }
+    ! _session_log_opens "$(_session_log_line "$section" "$text")" || { log_err "The text opens a code block or a comment (<!-- goes in backticks): not written"; return 1; }
     _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack"; return 1; }
     [ -n "$sid" ] || sid="$(_session_log_own)" || return 1
     _aib_valid_sid "$sid" || { log_err "Not a session ID: $sid"; return 1; }
     file="sessions/${sid}.md"
     [ -f "$file" ] && [ ! -L "$file" ] || { log_err "There is no session file here: $file"; return 1; }
     [ -w "$file" ] || { log_err "$file is read-only: not written"; return 1; }
-    _aib_session_locked "$sid" _session_log_append "$sid" "$section" "$text"
+    _aib_records_locked _session_log_append "$sid" "$section" "$text"
 }

@@ -65,6 +65,10 @@ now="$(LC_ALL=C sed -n 's/^- \[\(..:..\)\] b$/\1/p' sessions/raw.md)"
 { mk crlf; printf '## Log\n<!-- 안내 -->\n\n## Decisions\n'; } | perl -pe 's/\n/\r\n/' > sessions/crlf.md
 log --session crlf "x" && [ "$(grep -c $'\r$' sessions/crlf.md)" = "$(wc -l < sessions/crlf.md | tr -d ' ')" ] && grep -q $'\\] x\r$' sessions/crlf.md \
     && pass "CRLF files keep their line ends" || fail "crlf: $(cat -v sessions/crlf.md) $(cat "$TMP/err")"
+{ mk crlf2; printf '## Log\n```sh\n## Decisions\n```\n\n## Decisions\n- d\n'; } | perl -pe 's/\n/\r\n/' > sessions/crlf2.md; cp sessions/crlf2.md "$TMP/crlf2"
+log --session crlf2 "x" && log --session crlf2 --section Decisions "e" && [ "$(diff "$TMP/crlf2" sessions/crlf2.md | grep -c '^>')" = 2 ] \
+    && [ "$(sed -n '9,10p;14p' sessions/crlf2.md | tr -d '\r' | sed 's/\[..:..\]/[T]/' | tr '\n' '|')" = '```|- [T] x|- e|' ] \
+    && pass "a code block in a CRLF file ends where it ends" || fail "crlf with a code block: $(cat -v sessions/crlf2.md) $(cat "$TMP/err")"
 
 # --- 3. Not written ----------------------------------------------------------------------------
 refused "an empty text" "text" "$F" --session "$S1" $' \n '
@@ -73,6 +77,7 @@ refused "an unknown section" "Log" "$F" --session "$S1" --section Notes "x"
 refused "an unknown option" "option" "$F" --session "$S1" --sectoin Log "x"
 refused "a text that opens a comment" "comment" "$F" --session "$S1" '여기부터 <!-- 숨김'
 refused "a text that opens a code block" "code block" "$F" --session "$S1" --section Decisions '```sh'
+refused "a comment that inline code seems to close" "comment" "$F" --session "$S1" '<!-- `-->`'
 refused "text that is not UTF-8" "UTF-8" "$F" --session "$S1" $'\377\376'
 refused "a session without a file" "no session file" "$F" --session claude-20990101-000000-aaaaaaaa "x"
 refused "a path instead of an ID" "session ID" "$F" --session "../$S1" "x"
@@ -105,6 +110,16 @@ CLAUDE_CODE_SESSION_ID="$U1" log "대화 하나" && [ "$(n "$S1" '대화 하나'
 MAP_SESSION_ID="$S2" log "지도" && [ "$(n "$S2" '지도')" = 1 ] && pass "MAP_SESSION_ID" || fail "MAP_SESSION_ID: $(cat "$TMP/err")"
 MAP_SESSION_ID="$S2" log --session "$S1" "직접" && [ "$(n "$S1" '직접')" = 1 ] && [ "$(n "$S2" '직접')" = 0 ] \
     && pass "--session goes before MAP_SESSION_ID" || fail "--session: $(cat "$TMP/err")"
+# A session of aib 1.17.0 or older has no conversation on record: it may be the one that asks.
+AIB_LIVE_PID=$$; export AIB_LIVE_PID
+OLD="$(start "")"; NEW="$(start "$U1")"
+[ -n "$OLD" ] && [ -n "$NEW" ] && [ "$(jq -r '.conversation // "none"' "sessions/.live/$OLD.status")" = none ] || fail "the fixture needs a session without a conversation"
+refused "beside an older session without a conversation, and nothing says which" "--session" "sessions/$NEW.md" "옛 세션"
+CLAUDE_CODE_SESSION_ID="$U1" log "새 대화" && [ "$(n "$NEW" '새 대화')" = 1 ] && pass "its own conversation still says which" || fail "conversation beside an older session: $(cat "$TMP/err")"
+CLAUDE_CODE_SESSION_ID="$U2" refused "a conversation that is not on record" "--session" "sessions/$NEW.md" "x"
+jq '.event = "SessionEnd"' "sessions/.live/$OLD.status" > "$TMP/st" && cp "$TMP/st" "sessions/.live/$OLD.status"
+log "혼자" && [ "$(n "$NEW" '혼자')" = 1 ] && pass "once the older one has ended it is clear again" || fail "after the older one ended: $(cat "$TMP/err")"
+AIB_LIVE_PID="$P"
 echo "$S1" > sessions/.active
 MAP_SESSION_ID=claude-20990101-000000-aaaaaaaa refused "MAP_SESSION_ID without a file here" "no session file" "$F" "x"
 AIB_LIVE_PID=1 refused "another process, .active or not" "--session" "$F" "x"
@@ -124,23 +139,25 @@ pids=""; for i in $(seq 1 20); do "$AIB" sessions log --session "$S2" "동시 $i
 bad=0; for p in $pids; do wait "$p" || bad=$((bad + 1)); done
 once=0; for i in $(seq 1 20); do [ "$(grep -c "\] 동시 $i 끝\$" "sessions/$S2.md")" = 1 ] && once=$((once + 1)); done
 [ "$bad" = 0 ] && [ "$once" = 20 ] && [ "$(n "$S2" 동시)" = 20 ] && pass "20 at once: 20 lines, each once" || fail "20 at once: $bad failed, $once of 20 once; $(head -2 "$TMP/many.err")"
-[ -z "$(find sessions -name '*log-*' -o -name "$S2.md.*")" ] && pass "no lock and no temporary file is left" || fail "left: $(find sessions -name '*log-*' -o -name "$S2.md.*")"
+[ -z "$(find sessions -name '.records-*' -o -name "$S2.md.*")" ] && pass "no temporary file is left" || fail "left: $(find sessions -name '.records-*' -o -name "$S2.md.*")"
 # The agent edits the file while aib works on its copy: the edit stays, and so does the line.
+# Nobody else may read the copies meanwhile, whatever the umask.
 cat > "$TMP/bin/awk" <<SH
 #!/bin/sh
-case "\$*" in *.log-*/snap*) copied=1 ;; *) copied=0 ;; esac
+case "\$*" in *.live/.*/snap*) copied=1 ;; *) copied=0 ;; esac
 if [ "\$copied" = 1 ] && [ -e "$TMP/edit-now" ]; then rm "$TMP/edit-now"; sed 's/^- \*\*Task\*\*: .*/- **Task**: 방금 고침/' "$PWD/sessions/$S2.md" > "$TMP/edited"; cat "$TMP/edited" > "$PWD/sessions/$S2.md"; fi
 exec /usr/bin/awk "\$@"
 SH
-chmod +x "$TMP/bin/awk"; touch "$TMP/edit-now"
+cat > "$TMP/bin/cp" <<SH
+#!/bin/sh
+find "$PWD/sessions/.live" -path '*/.live/.*/*' -type f \( -perm -040 -o -perm -004 \) >> "$TMP/open"
+exec /bin/cp "\$@"
+SH
+chmod +x "$TMP/bin/awk" "$TMP/bin/cp"; touch "$TMP/edit-now"; : > "$TMP/open"; chmod 600 "sessions/$S2.md"
+umask 022
 PATH="$TMP/bin:$PATH" log --session "$S2" "편집과 함께" && [ ! -e "$TMP/edit-now" ] && grep -q '^- \*\*Task\*\*: 방금 고침$' "sessions/$S2.md" && [ "$(n "$S2" '편집과 함께')" = 1 ] \
     && pass "an edit in between is kept" || fail "edit in between: $(grep Task "sessions/$S2.md") / $(n "$S2" '편집과 함께') / $(cat "$TMP/err")"
-# A command that was killed left its lock: nobody holds one for a minute.
-mkdir -p "sessions/.live/.log-$S2"; echo gone > "sessions/.live/.log-$S2/owner"; touch -t 202001010000 "sessions/.live/.log-$S2"
-log --session "$S2" "낡은 잠금" && [ "$(n "$S2" '낡은 잠금')" = 1 ] && [ ! -e "sessions/.live/.log-$S2" ] && pass "an old lock is taken over" || fail "old lock: $(cat "$TMP/err")"
-# A lock in use is waited for, and left to its owner.
-mkdir "sessions/.live/.log-$S2"; ( sleep 1; rmdir "sessions/.live/.log-$S2" ) &
-at=$(date +%s); log --session "$S2" "기다림" && [ $(( $(date +%s) - at )) -ge 1 ] && [ "$(n "$S2" '기다림')" = 1 ] && pass "a lock in use is waited for" || fail "lock in use: $(cat "$TMP/err")"
+[ ! -s "$TMP/open" ] && perl -e 'exit(((stat shift)[2] & 0777) == 0600 ? 0 : 1)' "sessions/$S2.md" && pass "a private record has no copy that others can read" || fail "others could read $(sort -u "$TMP/open")"
 # `aib check run` writes the Check line of the same file.
 pids=""; for i in $(seq 1 6); do "$AIB" sessions log --session "$S2" "확인 곁 $i" >/dev/null 2>&1 & pids="$pids $!"; "$AIB" check run --session "$S2" -- true >/dev/null 2>&1 & pids="$pids $!"; done
 # shellcheck disable=SC2086

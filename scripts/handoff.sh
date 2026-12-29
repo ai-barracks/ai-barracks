@@ -102,12 +102,14 @@ _handoff_rank() {
     printf '%s\n' "$out"
 }
 
-# _handoff_check_note <sid> <summary_json>: the summary, whose Check says so when the code
-# has changed since aib ran that check (1.18). The record itself is not touched.
-_handoff_check_note() {
+# _handoff_noted <preview_json>: the preview, whose Check says so when the code has changed
+# since aib ran that check (1.18). The snapshot stays without it: what is true when the
+# preview is shown may not be when the file is written. The sizes include it.
+_handoff_noted() {
     local note=""
-    if declare -F _check_run_note >/dev/null; then note="$(_check_run_note "$1" "$(jq -r '.check // ""' <<<"$2")")" || note=""; fi
-    jq -c --arg n "$note" 'if $n == "" then . else .check += " (aib check run: \($n))" end' <<<"$2"
+    if declare -F _check_run_note >/dev/null; then note="$(_check_run_note "$(jq -r .source.id <<<"$1")")" || note=""; fi
+    jq -c --arg n "$note" 'if $n == "" or (.summary.check // "") == "" then . else " (aib check run: \($n))" as $add
+        | .summary.check += $add | .summary_bytes += ($add | utf8bytelength) | .estimate.handoff_bytes += ($add | utf8bytelength) end' <<<"$1"
 }
 
 _HANDOFF_PREVIEW_JQ='
@@ -133,7 +135,6 @@ _handoff_preview_json() {
     bytes=$(wc -c < "$copy" | tr -d ' '); sha=$(_handoff_sha "$copy")
     rm -f "$copy"
     [ "$rc" = 0 ] || { log_err "handoff: cannot summarize $src"; return 3; }
-    summary=$(_handoff_check_note "$sid" "$summary") || return 3
     [ "$given" = 1 ] || query=$(_handoff_default_query "$summary")
     rank=$(_handoff_rank "$query" "$src" "$limit") || { rc=$?; return "$rc"; }
     pid="$(date +%Y%m%d-%H%M%S)-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
@@ -286,6 +287,7 @@ _handoff_write() {
     _handoff_stale_items "$snap" "$picked" || { rc=$?; [ "$rc" = 3 ] && return 3
         log_err "handoff: stale_preview — a picked item changed since the preview; preview again"; return 2; }
     _handoff_init_dir || return 1
+    snap=$(_handoff_noted "$snap") || return 1
     _handoff_emit "$snap" "$picked" "$5" "$6"
 }
 
@@ -324,5 +326,6 @@ cmd_handoff() {
     snap=$(_handoff_preview_json "$sid" "$query" "$limit" "$given") || { rc=$?; return "$rc"; }
     _handoff_init_dir || return 1
     _handoff_save_snapshot "$snap" || return 1
+    snap=$(_handoff_noted "$snap") || return 1
     if [ "$json" = 1 ]; then jq -c 'del(.source_sha)' <<<"$snap"; else _handoff_print_preview "$snap"; fi
 }

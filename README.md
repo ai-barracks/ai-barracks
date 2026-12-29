@@ -387,7 +387,7 @@ aib start codex "<출력된 프롬프트>"
 
 - **찾는 곳**: `wiki/topics/`의 bullet, `RULES.md`의 bullet, 다른 세션 파일의 Decisions·Retries·Blockers. LLM·네트워크 없이 문자 bigram + BM25 IDF로 고릅니다(perl, 이 배럭 1,300여 항목에서 0.3초대).
 - **`wiki/Aliases.md`**: 같은 개념을 한 줄에 쉼표로 묶습니다(`- 리모트, 원격, remote control, rc`). 이 표가 없으면 "리모트"와 기록 속 "Remote Control"이 이어지지 않습니다. 팀이 공유하는 배럭이면 이 파일도 PR로 검토합니다.
-- **낡은 확인 결과**: `aib check run`으로 확인한 뒤 배럭의 코드가 바뀌었으면 Check 뒤에 `(aib check run: 확인한 뒤 코드가 바뀜)`을 붙입니다(v1.18). 커밋하지 않은 변경을 확인했다면 그 뒤의 커밋이 바로 그 변경일 수 있어서, 새 커밋이 있다고만 적습니다. 1.17까지의 기록에는 커밋이 없어 아무 말도 붙이지 않습니다.
+- **낡은 확인 결과**: `aib check run`으로 확인한 뒤 배럭의 코드가 바뀌었으면 Check 뒤에 `(aib check run: 확인한 뒤 코드가 바뀜)`을 붙입니다(v1.18). 커밋하지 않은 변경을 확인했다면 그 뒤의 커밋이 바로 그 변경일 수 있어서, 새 커밋이 있다고만 적습니다. git이 아직 모르는 새 파일도 바뀐 것으로 보고, preview를 보여 줄 때와 인계 파일을 쓸 때 각각 다시 봅니다. 견줄 수 없으면 아무 말도 붙이지 않습니다: 커밋이 없는 1.17까지의 기록, 기록과 다른 Check, rebase로 사라진 커밋, 저장소 자체 설정에 내용 필터(`filter.*.clean`)가 있는 저장소.
 - **preview → write**: preview는 스냅숏으로 남고, write 때 원본 세션이나 고른 항목이 바뀌었으면 `stale_preview`(exit 2)로 멈춥니다.
 - 어떤 근거를 넣고 뺐는지는 `sessions/.handoff/log.jsonl`에 남습니다. 개인 사용 기록이라 git에는 올라가지 않습니다(`sessions/.handoff/`는 스스로 ignore). `aib handoff --prune`은 7일 지난 preview와 30일 지난 인계 파일을 지웁니다.
 
@@ -540,7 +540,7 @@ aib check run --session <ID> --json    # sessions/.checks/runs/<ID>.json과 같�
 ```
 
 - **왜**: 1.8부터 세션은 Check 결과를 스스로 적었고, 종료 검사는 결과가 있는지만 봤습니다. "통과"를 판정한 것은 모델이었습니다. 이제 명령은 aib가 돌리고 종료 코드가 판정합니다(0 통과, 그 밖 실패, 시간 초과 실패).
-- **세션에 남는 것**: 활성 세션이면 머리말의 Check 줄을 aib가 바꿉니다(`` `npm test` — aib check run, exit 0, 12초 → 통과``). 실행 기록(명령·결과·종료 코드·시간·출력 끝 40줄)은 `sessions/.checks/runs/<ID>.json`에 남습니다. v1.18부터 돌리기 직전의 커밋과 커밋하지 않은 변경이 있었는지도 남깁니다(`git: {head, dirty}`, 저장소가 아니면 null). 배럭 폴더 안에서 `sessions/`와 `SESSIONS.md`를 뺀 것만 봅니다. 끝난 세션은 파일을 그대로 두고 기록만 씁니다.
+- **세션에 남는 것**: 활성 세션이면 머리말의 Check 줄을 aib가 바꿉니다(`` `npm test` — aib check run, exit 0, 12초 → 통과``). 실행 기록(명령·결과·종료 코드·시간·출력 끝 40줄)은 `sessions/.checks/runs/<ID>.json`에 남습니다. v1.18부터 돌리기 직전의 커밋과 커밋하지 않은 변경이 있었는지도 남깁니다(`git: {head, dirty}`, 저장소가 아니면 null). 배럭 폴더 안에서 `sessions/`와 `SESSIONS.md`를 뺀 것만 봅니다. 끝난 세션은 파일을 그대로 두고 기록만 씁니다. 확인하는 동안 끝난 세션도 같습니다(v1.18).
 - **알리는 말**: `[AIB CHECK]` 줄이 그 세션의 `aib check run --session <ID>`을 알려 줍니다. `aib verify`는 실행 기록을 근거로 읽고, `aib barracks audit`은 최근 세션 가운데 aib가 Check를 적은 수를 셉니다.
 - **하지 않는 것**: 세션 끝 hook이 확인 명령을 자동으로 돌리지는 않습니다(몇 분 걸리는 시험도 있고, hook은 시간 제한이 짧습니다). 돌리는 것은 에이전트나 사람의 일이고, 그 결과는 aib가 받아 적습니다.
 

@@ -58,6 +58,15 @@ ctx_of s2 | grep -q '배포 대상 버전 미정' || fail "blocker text missing"
 SID2=$(sid_of s2)
 pass "Codex SessionStart: violations delivered once, blockers carried over"
 
+# 1.18: very long blockers (`aib sessions log` makes them easy) do not fit in one argument
+# of a command; the start must neither fail nor lose the session it names.
+awk 'BEGIN { print "# Session: codex-long\n\n- **Status**: completed\n- **Task**: x\n\n## Blockers"; for (i = 0; i < 24000; i++) printf "- 막힘 %d: 아주 긴 기록의 한 줄이다. 계속 이어진다.\n", i }' > sessions/codex-long.md
+[ "$(wc -c < sessions/codex-long.md)" -gt 1100000 ] || fail "the fixture is too short"
+hook SessionStart long > s-long 2> e-long || fail "SessionStart with long blockers: $(cut -c1-200 e-long)"
+ctx_of s-long | grep -q '막힘 23999' && [ -f "sessions/$(sid_of s-long).md" ] || fail "long blockers: the context is not whole ($(wc -c < s-long) bytes)"
+hook SessionEnd long; rm -f sessions/codex-long.md "sessions/$(sid_of s-long).md"
+pass "Codex SessionStart: blockers of over a megabyte"
+
 # --- 3. A session whose SessionEnd never ran is caught up at the next start -----
 hook SessionStart three > s3 || fail "SessionStart three"
 SID3=$(sid_of s3)

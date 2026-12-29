@@ -66,12 +66,67 @@ sed -i.bak "s/^\(- \*\*Check\*\*: .*\)$/\1 · 화면 확인 → 통과/" session
 [ "$(handed)" = "$line · 화면 확인 → 통과 (aib check run: $CHANGED)" ] && pass "with the agent's own words after it" || fail "extended Check: $(handed)"
 sed -i.bak 's/^- \*\*Check\*\*: .*$/- **Check**: 눈으로 봄 → 통과/' sessions/s1.md
 [ "$(handed)" = "눈으로 봄 → 통과" ] && pass "a Check that is not the run: as it is" || fail "own Check: $(handed)"
+# Another run's record: the Check in the file is not the one it is about.
+git checkout -q -- src/a.txt; run; echo six > src/a.txt; sed -i.bak 's/^- \*\*Check\*\*: .*$/- **Check**: `true` — aib check run, exit 0, 99초 → 통과/' sessions/s1.md
+[ "$(handed)" = '`true` — aib check run, exit 0, 99초 → 통과' ] && pass "a Check of another run: as it is" || fail "another run's Check: $(handed)"
 # Records of aib 1.17 and older have no git.
 run; echo five > src/a.txt; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
 jq 'del(.git)' sessions/.checks/runs/s1.json > m && mv m sessions/.checks/runs/s1.json
 [ "$(handed)" = "$line" ] && pass "a record without git: nothing is said" || fail "old record: $(handed)"
 
-# --- 4. Several barracks in one repository -------------------------------------------------------
+# A commit that is gone (rebased away and collected): nothing can be compared, nothing is said.
+git checkout -q -- . 2>/dev/null; commit clean; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+for dirty in false true; do
+    jq --argjson d "$dirty" '.git = {head: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", dirty: $d}' sessions/.checks/runs/s1.json > "$TMP/m" && cp "$TMP/m" sessions/.checks/runs/s1.json
+    [ "$(handed)" = "$line" ] && pass "a commit that is gone (dirty $dirty): nothing is said" || fail "gone commit, dirty $dirty: $(handed)"
+done
+# A new file that was not added yet is new code too.
+run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; [ "$(rec .git.dirty)" = false ] || fail "the fixture should be clean: $(git status --porcelain)"
+echo 'src/ignored*' > .git/info/exclude; echo x > src/ignored.txt
+[ "$(handed)" = "$line" ] && pass "an ignored file does not count" || fail "ignored file: $(handed)"
+echo new > src/new.txt
+[ "$(handed)" = "$line (aib check run: $CHANGED)" ] && pass "a new file that git does not know yet: it says so" || fail "new file: $(handed)"
+
+# The words are those of the moment they are shown or written, not of the preview.
+preview() { "$AIB" handoff s1 --query '' --json 2>/dev/null > "$TMP/p.json"; jq -r .preview_id "$TMP/p.json"; }
+write() { grep '^- Check: ' "$("$AIB" handoff s1 --write --preview "$1" 2>/dev/null | head -1)"; }
+p="$(preview)"; rm src/new.txt
+[ "$(jq -r .summary.check "$TMP/p.json")" = "$line (aib check run: $CHANGED)" ] && [ "$(write "$p")" = "- Check: $line" ] \
+    && pass "undone after the preview: the handoff file does not say it" || fail "undone after the preview: $(write "$p")"
+p="$(preview)"; echo new > src/new.txt
+[ "$(jq -r .summary.check "$TMP/p.json")" = "$line" ] && [ "$(write "$p")" = "- Check: $line (aib check run: $CHANGED)" ] \
+    && pass "changed after the preview: the handoff file says it" || fail "changed after the preview: $(write "$p")"
+"$AIB" handoff s1 --query '' --json 2>/dev/null > "$TMP/p.json"; f="$("$AIB" handoff s1 --write --no-pick --preview "$(jq -r .preview_id "$TMP/p.json")" --json 2>/dev/null)"
+# (jq ends the file with one more line break than the preview counts.)
+[ "$(jq '.estimate.handoff_bytes + 1' "$TMP/p.json")" = "$(jq .handoff_bytes <<<"$f")" ] && pass "the size in the preview counts the words too" \
+    || fail "size: preview $(jq -c '[.summary_bytes, .estimate]' "$TMP/p.json"), file $f"
+rm -f src/new.txt
+
+# --- 4. Looking at the code runs no program that the repository names -----------------------------
+prog() { printf '#!/bin/sh\necho ran >> "%s/ran"\n%s\n' "$TMP" "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }
+prog monitor 'exit 1'; prog hook 'exit 0'; prog clean 'cat'
+: > "$TMP/ran"; git config core.fsmonitor "$TMP/monitor"; mkdir -p "$TMP/hooks"; cp "$TMP/hook" "$TMP/hooks/post-index-change"; git config core.hooksPath "$TMP/hooks"
+git status >/dev/null 2>&1; [ -s "$TMP/ran" ] || fail "the fixture's fsmonitor does not run at all"
+: > "$TMP/ran"; touch src/a.txt; run; [ "$(rec .git.dirty)" = false ] || fail "with fsmonitor: $(rec .git)"
+[ ! -s "$TMP/ran" ] && pass "aib check run does not start the repository's fsmonitor" || fail "check run started it $(wc -l < "$TMP/ran") times"
+: > "$TMP/ran"; touch src/a.txt; echo changed > src/a.txt; got="$(handed)"
+[ ! -s "$TMP/ran" ] && [[ "$got" == *"$CHANGED)" ]] && pass "nor does a handoff" || fail "handoff started it $(wc -l < "$TMP/ran") times: $got"
+git config --unset core.fsmonitor; git config --unset core.hooksPath
+# A filter has to run to compare a file, so a handoff of a repository that brings its own compares nothing.
+for where in local included; do
+    git checkout -q -- src/a.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
+    if [ "$where" = local ]; then git config filter.own.clean "$TMP/clean"; else
+        printf '[filter "own"]\n\tclean = %s\n' "$TMP/clean" > .git/more; git config include.path more; fi
+    echo '*.txt filter=own' > .git/info/attributes; echo changed > src/a.txt
+    : > "$TMP/ran"; git diff --quiet; [ -s "$TMP/ran" ] || fail "the fixture's filter does not run at all ($where)"
+    : > "$TMP/ran"; got="$(handed)"
+    [ ! -s "$TMP/ran" ] && [ "$got" = "$line" ] && pass "a filter in the repository's own settings ($where): not run, nothing is said" || fail "own filter ($where): ran $(wc -l < "$TMP/ran") times, $got"
+    rm .git/info/attributes; git config --unset filter.own.clean; git config --unset include.path
+done
+git config --file "$TMP/global" filter.mine.clean "$TMP/clean"
+[[ "$(GIT_CONFIG_GLOBAL="$TMP/global" handed)" == *"$CHANGED)" ]] && pass "a filter in the user's own settings: compared as usual" || fail "global filter: $(GIT_CONFIG_GLOBAL="$TMP/global" handed)"
+
+# --- 5. Several barracks in one repository -------------------------------------------------------
 mkdir -p "$TMP/mono"; cd "$TMP/mono" && git init -q .; barrack "$TMP/mono/one"; mkdir -p "$TMP/mono/two"; echo x > "$TMP/mono/two/y.txt"
 (cd "$TMP/mono" && commit all); echo y > "$TMP/mono/two/y.txt"; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"
 [ "$(rec .git.dirty)" = false ] && (cd "$TMP/mono" && commit neighbour) && [ "$(handed)" = "$line" ] \

@@ -83,6 +83,23 @@ WARN="$(_aib_section_body "$TMP/missing.md" "Decisions" 2>&1 >/dev/null)"; rc=$?
 [ "$rc" -ne 0 ] && echo "$WARN" | grep -q "missing.md" || fail "an unreadable file is a visible failure, not an empty section"
 pass "_aib_section_body reads sections with this machine's tools"
 
+# --- 1.18: a file with CRLF line ends is read as the same file with LF -------
+# The \r after a closing fence kept the block open, which hid the rest of the file from
+# every reader of the shared Markdown state (md_skip).
+{ write_session /dev/stdout '- D1' '- B1' '' $'```sh\n- **Task**: 예문\n- [08:00] in the block\n```  \n- [09:01] a\n~~~~\n- [08:00] x\n~~~\n~~~~\n<!-- a\n- [08:00] y -->\n- [09:02] b'
+  printf -- '- r1\n```\n- in a block\n```\n- r2 <!-- open\n- hidden\n-->\n- r3\n'; } > "$TMP/lf.md"
+# A code block in the header hides what comes after it, too.
+perl -0pe 's/(- \*\*Client)/```\n- **Task**: in a block\n```\n$1/; s/\n/\r\n/g' "$TMP/lf.md" > "$TMP/crlf.md"
+perl -0pi -e 's/(- \*\*Client)/```\n- **Task**: in a block\n```\n$1/' "$TMP/lf.md"
+[ "$(grep -c $'\r$' "$TMP/crlf.md")" = "$(wc -l < "$TMP/lf.md" | tr -d ' ')" ] || fail "the CRLF fixture is not one"
+skipped() { awk "$_AIB_MD_AWK"'{ printf "%d", md_skip() } END { print ":" md_fence ":" md_comment }' "$1"; }
+[ "$(skipped "$TMP/crlf.md")" = "$(skipped "$TMP/lf.md")" ] || fail "md_skip: CRLF $(skipped "$TMP/crlf.md"), LF $(skipped "$TMP/lf.md")"
+for F in lf crlf; do
+    [ "$(_aib_header_field "$TMP/$F.md" Task)" = "fixture task" ] && [ "$(_aib_header_field "$TMP/$F.md" Status)" = active ] || fail "$F header: '$(_aib_header_field "$TMP/$F.md" Task)'"
+    [ "$(_md_bullets "$TMP/$F.md" | cut -f3 | tr -d '\r' | tail -3 | tr '\n' '|')" = '- r1|- r2 <!-- open|- r3|' ] || fail "$F bullets: $(_md_bullets "$TMP/$F.md" | tail -3)"
+done
+pass "CRLF files are read like LF files (header, bullets)"
+
 # --- hook end: GROWTH_MISSING and UNRESOLVED_BLOCKERS on real sessions ----
 mkdir -p "$TMP/b/sessions"
 cp "$TEMPLATE_DIR/SESSIONS.md" "$TMP/b/SESSIONS.md"

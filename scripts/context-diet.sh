@@ -34,14 +34,15 @@ _budget_files_json() {
 # --- What the SessionStart hook adds (1.18) ---------------------------------------
 # _aib_hook_measured: the hook's text goes through unchanged (stdin → stdout), and its size
 # is kept for `aib context budget`. Several starts may do so at once: each one replaces the
-# number whole. Nothing here fails a start; without room for the copy only the number is
-# missing. A compaction and Codex's own hook do not come through here.
+# number whole. Nothing here fails a start: when the copy is not whole (a full disk) or the
+# reader stops early, the text goes on as far as it is wanted and only the number is missing.
+# A compaction and Codex's own hook do not come through here.
 _AIB_HOOK_BYTES_FILE="sessions/.live/hook-start.bytes"
 _aib_hook_measured() {
-    local copy n tmp
+    local copy n="" tmp
     copy="$(mktemp 2>/dev/null)" || { cat; return 0; }
-    tee "$copy" 2>/dev/null || true
-    n="$(wc -c 2>/dev/null < "$copy" | tr -d ' ')" || n=""
+    if tee "$copy" 2>/dev/null; then n="$(wc -c 2>/dev/null < "$copy" | tr -d ' ')" || n=""
+    else cat > /dev/null 2>&1 || true; fi      # whoever writes the text may finish its work
     rm -f "$copy" 2>/dev/null || true
     [[ "$n" =~ ^[1-9][0-9]*$ ]] && [ -d sessions/.live ] && [ ! -d "$_AIB_HOOK_BYTES_FILE" ] || return 0
     tmp="$(mktemp sessions/.live/.hook-start.XXXXXX 2>/dev/null)" || return 0

@@ -64,7 +64,7 @@ function md_open(str,   i, j) {
     }
 }
 function md_skip(   s, t, c, u, i) {
-    s = $0; sub(/^[ \t]+/, "", s)
+    s = $0; sub(/\r$/, "", s); sub(/^[ \t]+/, "", s)   # CRLF: the \r is no text after a closing fence
     if (md_fence != "") {
         t = s; sub(/[ \t]+$/, "", t)
         c = substr(md_fence, 1, 1)
@@ -111,13 +111,15 @@ if [ -f "$_AIB_CHECK_RUN_SH" ]; then
 else
     cmd_check_run() { echo "check run unavailable: ${_AIB_CHECK_RUN_SH} missing (reinstall aib)" >&2; return 2; }
 fi
-# One line appended to a session's record, time stamped by aib (1.18).
+# One line appended to a session's record, time stamped by aib, and the turns that aib's
+# writers of the records take (1.18).
 _AIB_SESSION_LOG_SH="$(dirname "$TEMPLATE_DIR")/scripts/session-log.sh"
 if [ -f "$_AIB_SESSION_LOG_SH" ]; then
     source "$_AIB_SESSION_LOG_SH"
 else
     cmd_sessions_log() { echo "aib sessions log unavailable: ${_AIB_SESSION_LOG_SH} missing (reinstall aib)" >&2; return 1; }
-    _aib_session_locked() { shift; "$@"; }
+    _aib_records_locked() { return 1; }
+    _aib_records_turn() { "$@"; }
 fi
 # Marked lines of the records as items: waiting, changed, unconfirmed (aib 1.17, experiment).
 _AIB_ITEMS_SH="$(dirname "$TEMPLATE_DIR")/scripts/items.sh"
@@ -288,7 +290,7 @@ _aib_is_barrack() {
 
 ensure_registry() {
     mkdir -p "$HOME/.aib"
-    [ -f "$AIB_REGISTRY" ] || echo '[]' > "$AIB_REGISTRY"
+    [ -s "$AIB_REGISTRY" ] || echo '[]' > "$AIB_REGISTRY"
 }
 
 _is_ephemeral_path() {
@@ -334,33 +336,34 @@ register_barrack() {
         topics=$(grep "^|" "$path/wiki/Index.md" 2>/dev/null | grep -v "Topic\|---" | awk -F'|' '{print $2}' | tr -d ' ' | tr '\n' ',' | sed 's/,$//' || true)
     fi
 
-    # Remove existing entry for this path, then add new
-    local tmp="${AIB_REGISTRY}.tmp"
-    local tmp2="${AIB_REGISTRY}.tmp2"
-    jq --arg p "$path" '[.[] | select(.path != $p)]' "$AIB_REGISTRY" > "$tmp" 2>/dev/null || echo '[]' > "$tmp"
-    jq --arg p "$path" --arg n "$name" --arg d "$description" --arg e "$expertise" --arg t "$topics" \
-        '. + [{"path": $p, "name": $n, "description": $d, "expertise": $e, "topics": $t}]' \
-        "$tmp" > "$tmp2" 2>/dev/null
-    if jq empty "$tmp2" 2>/dev/null; then
-        mv "$tmp2" "$AIB_REGISTRY"
-    else
+    # The entry of this path anew, at the end.
+    if ! _aib_registry_edit --arg p "$path" --arg n "$name" --arg d "$description" --arg e "$expertise" --arg t "$topics" \
+        '[.[] | select(.path != $p)] + [{"path": $p, "name": $n, "description": $d, "expertise": $e, "topics": $t}]'; then
         log_err "Failed to update barracks.json — original preserved"
-        rm -f "$tmp2"
+        return 1
+    fi
+    log_ok "Barrack registered in ~/.aib/barracks.json"
+}
+
+# _aib_registry_edit <jq arguments>...: replace the registry with what jq makes of it, whole
+# or not at all. Session starts do this at the same moment: each has a file of its own. A
+# registry that cannot be read as a list is not replaced.
+_aib_registry_edit() {
+    local tmp mode
+    tmp="$(mktemp "${AIB_REGISTRY}.XXXXXX" 2>/dev/null)" || return 1
+    if jq "$@" "$AIB_REGISTRY" > "$tmp" 2>/dev/null && jq -e 'type == "array"' "$tmp" >/dev/null 2>&1; then
+        mode="$(stat -f '%Lp' "$AIB_REGISTRY" 2>/dev/null || stat -c '%a' "$AIB_REGISTRY" 2>/dev/null || echo 644)"
+        chmod "$mode" "$tmp" 2>/dev/null && mv "$tmp" "$AIB_REGISTRY" 2>/dev/null && return 0
     fi
     rm -f "$tmp"
-    log_ok "Barrack registered in ~/.aib/barracks.json"
+    return 1
 }
 
 unregister_barrack() {
     local path="$1"
     ensure_registry
-    local tmp="${AIB_REGISTRY}.tmp"
-    jq --arg p "$path" '[.[] | select(.path != $p)]' "$AIB_REGISTRY" > "$tmp" 2>/dev/null || true
-    if jq empty "$tmp" 2>/dev/null; then
-        mv "$tmp" "$AIB_REGISTRY"
-    else
+    if ! _aib_registry_edit --arg p "$path" '[.[] | select(.path != $p)]'; then
         log_err "Failed to update barracks.json — original preserved"
-        rm -f "$tmp"
         return 1
     fi
     log_ok "Barrack unregistered: $path"
@@ -564,7 +567,7 @@ _mark_interrupted() {
     local sid="$1" md="sessions/${sid}.md"
     [ -f "$md" ] || return 0
     grep -q '^- \*\*Status\*\*: active' "$md" 2>/dev/null || return 0
-    _sed_inplace "$md" \
+    _aib_records_turn _sed_inplace "$md" \
         -e 's/^- \*\*Status\*\*: active/- **Status**: interrupted/' \
         -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M') (stale)/"
     return 0
@@ -1402,7 +1405,7 @@ cmd_init() {
     _aib_init_git "$target" "$git_mode"
 
     # 9. Register in global barrack registry
-    register_barrack "$target"
+    register_barrack "$target" || true
 
     # 10. Auto-configure CLI hooks
     echo "" >&2
@@ -1890,7 +1893,7 @@ _aib_hook_new_session() {
     local barrack_path
     barrack_path="$(pwd)"
     if [ -f "$AIB_REGISTRY" ] && jq -e --arg p "$barrack_path" '.[] | select(.path == $p)' "$AIB_REGISTRY" >/dev/null 2>&1; then
-        register_barrack "$barrack_path" 2>/dev/null
+        register_barrack "$barrack_path" 2>/dev/null || true   # never the price of a session
     fi
 
     # AIB-004: `aib start <client> [task]` hands the wrapper task via AIB_START_TASK
@@ -2301,6 +2304,17 @@ _aib_record_verdict() {
     return "$rc"
 }
 
+# _aib_session_close <sid> [force]: the end of a session without `hook end` (Codex, the
+# wrapper). The verdict only reads the file; the seal comes last, after every aib write.
+_aib_session_close() {
+    local file="sessions/${1}.md"
+    [ -f "$file" ] || return 0
+    _sed_inplace "$file" -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
+        -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/" || true
+    _aib_record_verdict "$1" "${2:-}" 2>/dev/null || true
+    _aib_seal_write "$1" || true
+}
+
 # _aib_catchup_since: sessions on or after this day (AIB_CATCHUP_SINCE, default the
 # 1.8.1 release day) are caught up; older ones are left as they are.
 _aib_catchup_since() {
@@ -2458,8 +2472,13 @@ cmd_hook_end() {
     # Liveness: mark sidecar done (final state) before flipping the session file.
     aib_live_write "$session_id" "done" "SessionEnd" "turn_complete" || true
 
-    # Update session file status
-    local ctx_file="sessions/${session_id}.md"
+    # The session file, in turn with `aib sessions log` and `aib check run` (1.18).
+    _aib_records_turn _aib_hook_end_record "$session_id" || true
+}
+
+# _aib_hook_end_record <sid>: close the session's file: Status, the end checks, the seal.
+_aib_hook_end_record() {
+    local session_id="$1" ctx_file="sessions/${1}.md"
     if [ -f "$ctx_file" ]; then
         _sed_inplace "$ctx_file" \
             -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
@@ -2474,7 +2493,7 @@ cmd_hook_end() {
         if [ "$vrc" -eq 3 ]; then
             rm -f "$ctx_file" "sessions/${session_id}.violations" "${AIB_CHECKS_DIR}/${session_id}"
             log_info "Empty session deleted: ${session_id} (no task, no log)"
-            return
+            return 0
         fi
         # Growth validation: warn if meaningful work but no growth updates
         if grep -q '^GROWTH_MISSING' "sessions/${session_id}.violations" 2>/dev/null; then
@@ -2719,7 +2738,7 @@ cmd_start() {
     cleanup() {
         local session_id="${AIB_WRAPPER_CLEANUP_SID:-}"
         [ -n "$session_id" ] || return 0
-        local ctx_file="sessions/${session_id}.md" raw_file="sessions/${session_id}.raw"
+        local raw_file="sessions/${session_id}.raw"
 
         # 1. Unregister from SESSIONS.md
         _aib_rows_drop "$session_id"
@@ -2727,23 +2746,14 @@ cmd_start() {
             rm -f "sessions/.active"
         fi
 
-        # 2. Mark completed
-        if [ -f "$ctx_file" ]; then
-            _sed_inplace "$ctx_file" \
-                -e 's/^- \*\*Status\*\*: active/- **Status**: completed/' \
-                -e "s/^- \*\*Ended\*\*: (active)/- **Ended**: $(date '+%Y-%m-%d %H:%M')/" || true
-        fi
-
-        # 2b. End-of-session checks (1.8.1): Codex and Gemini run through this wrapper
-        #     and never reached `hook end`'s checks. Read-only; once per session.
-        [ -f "$ctx_file" ] && { _aib_record_verdict "$session_id" 2>/dev/null || true; }
+        # 2. Mark completed, the end-of-session checks (1.8.1: Codex and Gemini run through
+        #    this wrapper and never reached `hook end`'s; once per session), and the seal.
+        _aib_records_turn _aib_session_close "$session_id" || true
 
         # 3. Keep the raw capture as evidence (gitignore it). No LLM summary at exit:
         #    it rewrote agent-written sections and deleted this file.
         [ -s "$raw_file" ] && log_info "Raw capture kept: ${raw_file}"
 
-        # 4. Seal LAST, after every aib write above.
-        _aib_seal_write "$session_id" || true
         # After the seal: without its note, an open file would pass for an older aib's.
         _aib_codex_launch_forget "$session_id"
 
@@ -3007,7 +3017,7 @@ cmd_barracks() {
             paths=$(jq -r '.[].path' "$AIB_REGISTRY")
             for p in $paths; do
                 if [ -d "$p" ]; then
-                    register_barrack "$p"
+                    register_barrack "$p" || true
                 else
                     log_warn "Barrack not found, removing: $p"
                     unregister_barrack "$p"
@@ -3469,7 +3479,7 @@ cmd_sync() {
 
     # 6. Update registry metadata
     if ! $dry_run; then
-        register_barrack "$target"
+        register_barrack "$target" || true
     fi
 
     # 7. Agent hooks (user-level, idempotent): a barrack made with an older aib
