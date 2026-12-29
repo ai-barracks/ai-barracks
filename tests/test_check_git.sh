@@ -166,6 +166,11 @@ got="$(PATH="$TMP/bin:$PATH" handed)"
 [ ! -e "$TMP/armed" ] && [ "$(rec .result)" = '"fail"' ] && [ "$got" = "$line" ] && pass "a run published meanwhile: nothing is said about the older Check" \
     || fail "another run meanwhile: stub $([ -e "$TMP/armed" ] && echo "did not run" || echo ran), record $(rec .result), $got"
 git checkout -q -- src/a.txt
+# Nor do the caller's settings for git and perl change what is read.
+printf 'caf\303\251 \355\225\234\n' > src/utf8.txt; run; line="$(jq -r .check_line sessions/.checks/runs/s1.json)"; id="$(rec .git.content)"
+PERL_UNICODE=D PERLIO=:crlf "$AIB" check run --session s1 -- true >/dev/null 2>&1; [ "$id" != null ] && [ "$(rec .git.content)" = "$id" ] && pass "the same id with PERL_UNICODE and PERLIO" || fail "perl settings: $id, $(rec .git.content)"
+GIT_DIR="$PWD/.git" GIT_WORK_TREE="$PWD/src" "$AIB" check run --session s1 -- true >/dev/null 2>&1; [ "$(rec .git.content)" = null ] && pass "GIT_WORK_TREE of another folder: no content" || fail "work tree elsewhere: $(rec .git)"
+rm src/utf8.txt
 
 # --- 4. Looking at the code runs no program that the repository names -----------------------------
 prog() { printf '#!/bin/sh\necho ran >> "%s/ran"\n%s\n' "$TMP" "$2" > "$TMP/$1"; chmod +x "$TMP/$1"; }

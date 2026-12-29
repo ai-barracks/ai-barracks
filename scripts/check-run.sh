@@ -131,10 +131,12 @@ _AIB_CHECK_CONTENT_MAX_FILES=20000
 # that cannot be read, a submodule or another repository inside, or too much to read.
 _check_content() {
     local id
+    # Else the names would be those of a folder elsewhere (GIT_WORK_TREE).
+    [ "$(_check_git_look rev-parse --is-inside-work-tree)" = true ] || return 0
     # An empty name ends the list, only when git is done and had nothing to say: a folder that it
     # cannot open is a warning to git, and no error.
     id="$({ said="$(_check_git_heard ls-files -z -c -o --exclude-standard -- . "${_AIB_CHECK_NOT_CODE[@]}" 2>&1 >&3)" \
-            && [ -z "$said" ] && printf '\0'; } 3>&1 | perl -MDigest::SHA=sha256 -e '
+            && [ -z "$said" ] && printf '\0'; } 3>&1 | perl -C0 -MDigest::SHA=sha256 -e '
         use strict; use warnings; use Errno; use Fcntl;
         my ($max_bytes, $max_files) = @ARGV;
         my ($bytes, $whole, @files, %seen, %linked) = (0, 0);
@@ -158,6 +160,7 @@ _check_content() {
             else {
                 # Still the file that was looked at, and no wait when it is a pipe by now.
                 sysopen($in, $f, O_RDONLY | O_NOFOLLOW | O_NONBLOCK) && join(" ", (stat $in)[0, 1, 2, 7]) eq $was or exit 1;
+                binmode $in;
                 $sum = Digest::SHA->new(256)->addfile($in)->digest;
             }
             $all->add("$kind $f\0", $sum);
