@@ -43,6 +43,7 @@ _aib_commands() {
         'barracks:Manage registered barracks (add|list|remove|route|refresh|gc)'
         'defaults:Personal defaults (new barracks; recall on this Mac)'
         'sessions:Session records (log|state|verify|seal|clean|gc)'
+        'git:Commit and push this barrack at intervals (auto)'
         'handoff:Pick related evidence for continuing a session'
         'items:What waits for you, what changed, what is unconfirmed (experiment)'
         'usage:Tokens used here, per model and day, and whether the cache works'
@@ -139,6 +140,10 @@ _aib() {
                     ;;
                 sessions)
                     _arguments '1:subcommand:(log state verify seal clean gc)'
+                    ;;
+                git)
+                    _arguments '1:subcommand:(auto)' '2:action:(status set run ack schedule)' \
+                        '--commit[interval]:every:(15m 30m 1h 3h 6h 12h 1d off)' '--push[interval]:every:(15m 30m 1h 3h 6h 12h 1d off)'
                     ;;
                 version)
                     # No arguments

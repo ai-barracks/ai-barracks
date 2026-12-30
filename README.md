@@ -709,6 +709,8 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
 | `aib sync --dry-run --json [path]` / `--growth-policy` | sync가 만들고 바꿀 것과 GROWTH.md 교정 정책 갱신 여부 / 갱신 (v1.9) |
 | `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
+| `aib git auto set [dir] [--commit <주기\|off>] [--push <주기\|off>]` | 배럭별 자동 commit·자동 push 주기(`15m 30m 1h 3h 6h 12h 1d`)를 따로 켜고 바꾸고 끔. 처음은 둘 다 꺼짐 (v1.19) |
+| `aib git auto status\|run\|ack [dir] [--json]` / `schedule install\|uninstall\|status` | 상태와 멈춘 이유 / 지금 한 번 / WatchTower 결과 확인함 / 이 맥의 예약 하나 설치·제거 (v1.19) |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
 | `aib rules check "<새 규칙>"\|- [--json]` | 비슷한 기존 RULES 항목 + 600바이트 초과 경고 (v1.7, 권고용). 넣으면 상한을 넘을 때 은퇴할 규칙 하나를 함께 제시 (v1.8) |
 | `aib rules candidates [--json]` | 두 세션에서 받은 교정 → 규칙 후보 (근거, 비슷한 규칙, repeat·ineffective·conflict) (v1.9). 적용 조건이 없으면 `no_condition` 경고 (v1.12, `rules check`도) |
@@ -726,6 +728,24 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib install <claude\|codex>` | 없는 에이전트 CLI를 공식 방법으로 설치(묻고 진행) (v1.6.2) |
 | `aib update` | 새 aib가 나왔으면 Homebrew로 업데이트(묻고 진행, tap 갱신 포함) (v1.6.2), 설치된 버전 확인 (v1.6.3) |
 | `aib hooks codex install [--user\|path]` | Codex hook 설치 — `--user`는 모든 배럭(전역), path는 그 프로젝트만 |
+
+### 자동 commit·push (v1.20)
+
+배럭마다 두 주기를 따로 고릅니다. 켜기 전에는 아무것도 하지 않으며, Git이나 remote를 연결해도 켜지지 않습니다. CommandCenter 2.15부터는 Git 화면에서 고를 수 있습니다.
+
+```bash
+aib git auto set --commit 1h            # 이 컴퓨터에만 커밋
+aib git auto set --push 1d              # 이미 있는 커밋을 하루에 한 번 올림 (첫 push는 직접)
+aib git auto set --push off             # 끄기
+aib git auto schedule install           # 이 맥에서 한 번: 5분마다 기한이 된 배럭을 확인
+aib git auto status                     # 마지막 결과와 멈춘 이유
+```
+
+- **배럭 하나에 저장소 하나**를 권합니다. push는 브랜치 전체를 올리므로, 한 저장소에 배럭이 여럿이면 `--whole-branch`를 붙여야 켜집니다.
+- 커밋에는 배럭 폴더의 변경이 세션 기록(`sessions/`)까지 들어갑니다. push를 켜면 그 기록도 원격에 올라갑니다.
+- 배럭 안에 직접 stage한 것이 있거나, 비밀값으로 보이는 파일(`.env`, 개인 키, 토큰 등)이나 10MB가 넘는 파일이 있으면 커밋 전체를 멈추고 이유를 남깁니다.
+- 원격이 앞서거나 갈라졌으면 올리지 않습니다. pull·merge·force는 하지 않습니다.
+- 설정은 저장소가 아니라 `~/.aib/git-auto.json`에 있습니다. 저장소·브랜치·올릴 주소가 켤 때와 달라지면 멈춥니다.
 
 ### Skills (v1.2.0+)
 
