@@ -544,6 +544,22 @@ aib check run --session <ID> --json    # sessions/.checks/runs/<ID>.json과 같�
 - **알리는 말**: `[AIB CHECK]` 줄이 그 세션의 `aib check run --session <ID>`을 알려 줍니다. `aib verify`는 실행 기록을 근거로 읽고, `aib barracks audit`은 최근 세션 가운데 aib가 Check를 적은 수를 셉니다.
 - **하지 않는 것**: 세션 끝 hook이 확인 명령을 자동으로 돌리지는 않습니다(몇 분 걸리는 시험도 있고, hook은 시간 제한이 짧습니다). 돌리는 것은 에이전트나 사람의 일이고, 그 결과는 aib가 받아 적습니다.
 
+### 토큰 사용량 (v1.19)
+
+```bash
+aib usage                      # 이 배럭, 최근 14일
+aib usage --all --days 30      # 이 기기의 모든 배럭과 배럭 밖 폴더
+aib usage --json               # 앱·스크립트용 한 줄
+```
+
+- **왜**: 토큰이 새는 곳은 기기와 배럭마다 다릅니다. 고정된 절약 규칙보다 각자의 숫자가 먼저입니다. aib는 이 기기에 남은 Claude Code와 Codex의 대화 기록에서 숫자만 읽습니다. 모델을 부르지 않고, 밖으로 보내지도 않습니다.
+- **캐시 상태가 맨 위**: 5분 안에 이어진 요청이 앞 대화를 캐시에서 읽었는지로 판단합니다. API 중계 서버가 `cache_control`을 지우면 오류 없이 매번 대화 전체가 새 입력으로 청구될 수 있습니다. 이런 경우를 "작동하지 않음"으로 알립니다. 이어진 요청이 10회보다 적으면 판단하지 않습니다.
+- **나누어 보기**: 모델·메인/하위 에이전트·날짜별 합계와, 앞부분을 캐시에서 읽지 못하고 다시 보낸 이유(수명보다 오래 쉼, 압축, 대화 시작, 모델 바꿈). 수명은 고정하지 않고 기록에 있는 5분·1시간 구분을 따릅니다. Codex는 캐시 수명을 기록하지 않아 이유를 나누지 않습니다.
+- **모르는 것은 0이 아닙니다**: 사용량이 없는 요청, 수명을 모르는 캐시 쓰기, 읽지 못한 기록을 따로 셉니다. 금액은 내지 않습니다(계약과 중계 서버마다 단가가 다릅니다).
+- **쌓기**: Claude Code는 대화 기록을 약 30일 뒤 지웁니다. 그래서 대화 기록마다 작은 합계 파일을 `~/.aib/usage/`(0700, 파일 0600)에 두고, 원본이 지워져도 남깁니다. `aib usage`를 부를 때와, 세션을 시작할 때 하루 한 번 뒤에서 모읍니다. 끄기: `aib defaults set usage off` 또는 `AIB_USAGE=off`. 담는 것은 숫자·모델 이름·작업 폴더 경로이고 대화 내용은 담지 않습니다.
+- **에이전트에게는 말하지 않습니다**: 비용을 의식한 에이전트가 확인을 줄일 수 있어, 세션 문맥에 넣지 않습니다.
+- **빠지는 것**: `aib council`·`aib verify`처럼 대화 기록을 남기지 않는 호출, claude.ai와 다른 기기의 사용량. Codex가 압축한 옛 기록(`.jsonl.zst`)은 `zstd`가 있어야 읽습니다. 다른 대화로 갈라진 기록에 같은 요청이 복사되어 있으면 두 번 셀 수 있습니다.
+
 ### 결정과 결과를 한 줄로 (v1.17, 실험 E6)
 
 세션은 일의 단위가 아닙니다. 한 일이 여러 세션을 거치고, 한 세션에 여러 일이 섞입니다. 그래서 세션 대신 **기록 한 줄**을 모읍니다.
@@ -678,7 +694,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib init [path] --check "<명령>"` | 확인 명령을 agent.yaml `check:`에 — 세션 시작 때 `[AIB CHECK]`로 알림. 미리보기 JSON `detected.check_candidates`에 폴더에서 찾은 후보 (v1.13) |
 | `aib barracks add <path> [--json]` | 이미 배럭인 폴더를 목록에만 등록, 프로젝트 파일 무변경 (v1.9) |
 | `aib barracks audit [path] [--json\|--request]` | 이 배럭이 아직 쓰지 않는 템플릿 기능과 고치는 법(sync·입력·선택·에이전트 안·명령), 읽기만 함 / 에이전트에게 줄 요청문 (v1.13) |
-| `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치 (v1.9, recall은 v1.10) |
+| `aib defaults get [key] [--json] \| set <key> <value>` | 개인 기본값 — `approval`·`claude_memory`는 이 맥의 새 배럭 첫 값, `recall`은 이 맥의 모든 배럭 스위치, `usage`는 하루 한 번 토큰 합계 모으기 (v1.9, recall은 v1.10, usage는 v1.19) |
 | `aib start <client> [task] [--skip-permissions] [--parallel]` | 세션 래퍼로 CLI 시작. `approval: all` 배럭이면 Claude는 `--permission-mode plan`, `--skip-permissions`는 거부 (v1.9). `--parallel`은 이 세션에만 병렬 작업을 요청 (v1.16) |
 | `aib status` | 활성 세션 + wiki 통계 |
 | `aib wiki lint [--fix]` | wiki 건전성 검사 (`STALE`, `OVERSIZED`, `MISSING`, `DUPLICATE`), RULES.md 상한 초과 `RULES OVER` (v1.8) |
@@ -699,6 +715,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib check run [--session ID] [--timeout SEC] [--json] [-- <명령>]` | agent.yaml `check`(또는 준 명령)를 aib가 돌려 종료 코드로 판정 — 활성 세션의 Check 줄과 `sessions/.checks/runs/<ID>.json`에 (v1.14) |
 | `aib rules adopt <id> [--text T]` / `dismiss <id> --once\|--reject` | RULES.md `## Learned`에 한 줄 채택 (출처 세션 포함) / 이번만 넘기기·다시 안 띄우기 (v1.9) |
 | `aib items [--days N] [--json]` / `aib items --all --json` | 사용자가 정할 것·달라진 결과·확인하지 못한 것: 세션 기록에서 표식이 있는 줄만 모음 (v1.17 실험) |
+| `aib usage [--days N] [--all] [--json]` | 토큰 사용량 — 캐시가 작동하는지, 모델·메인/하위·날짜별 합계, 캐시를 다시 쓴 이유 (v1.19) |
 | `aib recall "<요청>" [--json]` / `aib recall stats` | 요청과 겹치는 이 배럭의 기록 / 준 기록이 인용된 비율 (v1.10 실험) |
 | `aib context budget [--json]` | 매 세션 읽는 파일 크기(클라이언트별), 가장 긴 RULES 항목·Index 행 (v1.7). 마지막 `aib hook start`가 넣은 글의 크기 `hook_bytes`(Codex의 hook은 재지 않음, v1.18). RULES.md 상한(`AIB_RULES_MAX_BYTES`, 기본 32768)과 검토가 오래된 규칙 — `(검토 YYYY-MM-DD)` 표기, 없으면 작성일 (v1.8). wiki/Index.md 상한(`AIB_INDEX_MAX_BYTES`, 기본 16384)과 600바이트를 넘는 행 수, 경고만 (v1.18) |
 | `aib skills [list\|doctor\|check]` | 스킬 목록 조회 / 무결성 점검 / 드리프트 진단 (v1.1+, `check`는 v1.2+) |

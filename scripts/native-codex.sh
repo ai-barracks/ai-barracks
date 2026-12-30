@@ -263,6 +263,7 @@ cmd_hook_native_codex() (
                        _aib_seal_report || true)"
             # Through stdin: long blockers do not fit in an argument (1.18).
             printf '%s' "$context" | jq -cRs '{hookSpecificOutput:{hookEventName:"SessionStart",additionalContext:.}}' || true
+            _aib_usage_daily || true   # 1.19: token totals, once a day, detached
             state=working ;;
         SessionEnd)
             [ -f "$ctx" ] || exit 0

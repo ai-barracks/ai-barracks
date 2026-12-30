@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **`aib usage [--days N] [--all] [--json]`** shows the tokens Claude Code and Codex used in this barrack, or everywhere on this machine: per model, main conversation and subagents, and day. It reads the transcripts on this machine, calls no model and sends nothing.
+  - **Whether the prompt cache works comes first.** Of the requests that came within 5 minutes of the answer before, it says how much of the earlier conversation was read from the cache. A gateway that drops `cache_control` gives no error, but bills the whole conversation as new input at every turn. That is reported as a problem. Fewer than 10 such requests are not judged.
+  - **Why Claude sent a prefix again**: a pause longer than the cache lives, a compaction, the start of a conversation, another model. The lifetime is the one in the transcript (5 minutes or 1 hour), not a fixed one.
+  - **What is not known is not a 0.** Requests without usage, cache writes of unknown lifetime and transcripts that could not be read are counted apart. There are no amounts of money: rates differ by contract and gateway.
+  - Every transcript gets one small record in `~/.aib/usage` (numbers, model names and the folder, no text; mode 0600), which stays when Claude Code deletes the transcript after about 30 days. `aib usage` brings them up to date, and so does the first session start of a day, in the background. Turn that off with `aib defaults set usage off` or `AIB_USAGE=off`.
+  - Nothing about usage is put into an agent's context.
+  - Not included: calls that leave no transcript (`aib council`, `aib verify`), claude.ai and other machines. Codex's compressed rollouts (`.jsonl.zst`) need `zstd`; without it they are counted as unread. Requests copied into a forked conversation can count twice.
+
 ## [1.18.1] - 2026-12-30
 
 A check that ran on uncommitted changes is now told apart from the code of later, too.
