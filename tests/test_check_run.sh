@@ -34,6 +34,18 @@ sed -i.bak 's/^check: .*/check: "printf \\"%s\\" ok; exit 0"  # 확인 명령/' 
 out="$("$AIB" check run --json)" || fail "agent.yaml check: $out"
 jq -e '.command == "printf \"%s\" ok; exit 0" and .source == "agent.yaml" and .tail == "ok" and .exit == 0 and (.seconds | type == "number")' <<<"$out" >/dev/null \
     || fail "agent.yaml command: $out"
+# 1.19.2: single quotes ('' is one ') — the quotes used to stay in the command (exit 127)
+cp agent.yaml "$TMP/agent.yaml.keep"
+set_check() { { grep -v '^check:' "$TMP/agent.yaml.keep"; printf 'check: %s\n' "$1"; } > agent.yaml; }
+set_check "'printf ''%s # %s'' a b'  # note"
+out="$("$AIB" check run --json)" || fail "single-quoted check: $out"
+jq -e '.command == "printf '"'%s # %s'"' a b" and .exit == 0 and .tail == "a # b"' <<<"$out" >/dev/null || fail "single-quoted command: $out"
+set_check "'true'"; out="$("$AIB" check run --json)" || fail "plain single-quoted check: $out"
+[ "$(jq -r .command <<<"$out")" = true ] || fail "plain single-quoted command: $out"
+for empty in "# later" "'' # none" "' '" '""'; do
+    set_check "$empty"; "$AIB" check run >/dev/null 2>&1; [ $? -eq 2 ] || fail "check: $empty is no command (exit 2)"
+done
+cp "$TMP/agent.yaml.keep" agent.yaml
 pass "exit code judges (0 pass, 1 fail, 2 could not run); -- words keep their quoting; agent.yaml check"
 
 # --- 2. timeout ends the whole process group --------------------------------------------

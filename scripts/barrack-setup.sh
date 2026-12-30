@@ -308,7 +308,7 @@ _aib_soul_json() {
 }
 
 _aib_yaml_value() {  # <file> <key>: the top-level scalar, unquoted, comment removed
-    sed -n "s/^$2:[[:space:]]*//p" "$1" 2>/dev/null | head -1 | sed 's/[[:space:]]#.*$//; s/^"\(.*\)"$/\1/; s/[[:space:]]*$//'
+    _aib_yaml_scalar "$(sed -n "s/^$2://p" "$1" 2>/dev/null | head -1)"
 }
 
 # _aib_preview <kind: init|sync> <target> <json?> <git: on|off for init, - for sync> <step args...>

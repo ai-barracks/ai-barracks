@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.19.1"
+AIB_VERSION="1.19.2"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -2220,19 +2220,28 @@ _aib_policy_line() {
     [ -z "$check" ] || echo "[AIB CHECK] 이 배럭의 확인 명령: ${check} (agent.yaml check) — 끝낼 때 \`aib check run --session ${2:-<세션 ID>}\`으로 돌리면 aib가 종료 코드로 판정해 Check에 적는다. 돌리지 못하면 미실시와 사유를 적는다."
 }
 
-# _aib_check_value [dir]: agent.yaml `check`, unquoted ("" when absent or empty). A
-# double-quoted value keeps a " #" inside it; an unquoted one ends at " #".
+# _aib_yaml_scalar <text after "key:">: the value, unquoted, comment removed. A quoted
+# value keeps a " #" inside it ('' is one ' between single quotes); an unquoted one ends
+# at " #", and one that starts with # is a comment.
+_aib_yaml_scalar() {
+    local v="${1//$'\r'/}"
+    v="${v#"${v%%[![:space:]]*}"}"
+    case "$v" in
+        '"'*) v=$(printf '%s' "$v" | sed -E 's/^"(([^"\\]|\\.)*)".*$/\1/; s/\\"/"/g; s/\\\\/\\/g') ;;
+        "'"*) v=$(printf '%s' "$v" | sed -E "s/^'(([^']|'')*)'.*\$/\\1/; s/''/'/g") ;;
+        '#'*) v="" ;;
+        *)    v=$(printf '%s' "$v" | sed 's/[[:space:]]#.*$//; s/[[:space:]]*$//') ;;
+    esac
+    printf '%s\n' "$v"
+}
+
+# _aib_check_value [dir]: agent.yaml `check`, unquoted ("" when absent or blank).
 _aib_check_value() {
     local line v
     line=$(grep -m1 '^check:' "${1:-.}/agent.yaml" 2>/dev/null) || { echo ""; return 0; }
-    v="${line#check:}"
-    v="${v#"${v%%[![:space:]]*}"}"
-    if [ "${v:0:1}" = '"' ]; then
-        v=$(printf '%s' "$v" | sed -E 's/^"(([^"\\]|\\.)*)".*$/\1/; s/\\"/"/g; s/\\\\/\\/g')
-    else
-        v=$(printf '%s' "$v" | sed 's/[[:space:]]#.*$//; s/[[:space:]]*$//')
-    fi
-    printf '%s\n' "$v" | tr -d '\r'
+    v=$(_aib_yaml_scalar "${line#check:}")
+    [ -n "${v//[[:space:]]/}" ] || v=""
+    printf '%s\n' "$v"
 }
 
 # --- End-of-session checks (1.8.1) ---------------------------------------------
