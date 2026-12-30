@@ -18,7 +18,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.18.1"
+AIB_VERSION="1.19.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -128,6 +128,14 @@ if [ -f "$_AIB_ITEMS_SH" ]; then
 else
     cmd_items() { echo "aib items unavailable: ${_AIB_ITEMS_SH} missing (reinstall aib)" >&2; return 1; }
     _aib_items_lines() { return 0; }
+fi
+# Token totals from the transcripts on this machine (aib 1.19).
+_AIB_USAGE_SH="$(dirname "$TEMPLATE_DIR")/scripts/usage.sh"
+if [ -f "$_AIB_USAGE_SH" ]; then
+    source "$_AIB_USAGE_SH"
+else
+    cmd_usage() { echo "aib usage unavailable: ${_AIB_USAGE_SH} missing (reinstall aib)" >&2; return 1; }
+    _aib_usage_daily() { return 0; }
 fi
 # Making and adding barracks (aib 1.9.0): defaults, init options and previews,
 # sync preview, barracks add, doctor --json. Plain `aib init` works without it.
@@ -1932,6 +1940,7 @@ _aib_hook_new_session() {
 
     # Transcript archive: remember sid↔transcript and retry unfinished archives (detached).
     [ "$client" = claude ] && { _arch_hook SessionStart "$session_id" || true; }
+    _aib_usage_daily || true   # 1.19: token totals, once a day, detached
 
     # === LLM Context Injection (stdout → LLM) ===
     echo "[AIB SESSION] Your session file: sessions/${session_id}.md"
@@ -3811,6 +3820,7 @@ case "${1:-}" in
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
     items)   shift; cmd_items "$@" ;;
+    usage)   shift; cmd_usage "$@" ;;
     verify)  shift; cmd_verify "$@" ;;
     check)
         shift
@@ -3867,6 +3877,7 @@ case "${1:-}" in
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  items [--all] [--json]        What waits for you, what changed, what is unconfirmed (marked lines; experiment)"
+        echo "  usage [--days N] [--all] [--json]  Tokens used here: is the cache working, per model/day, main and subagents"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
         echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
         echo "  check run [--session ID] [-- <cmd>]  Run agent.yaml check (or <cmd>); aib writes the result to the session's Check"
