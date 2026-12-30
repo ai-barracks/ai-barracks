@@ -5,7 +5,6 @@
 _aib_client_names() {
     local -a clients=(
         'claude:Claude Code'
-        'gemini:Gemini CLI'
         'codex:Codex CLI'
         'slack:Slack Bot'
     )

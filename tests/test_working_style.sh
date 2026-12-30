@@ -28,12 +28,13 @@ order=$(grep -n '^## \|AIB:SOUL:END' "$B/SOUL.md" | cut -d: -f2- | tr '\n' '|')
 [ "$order" = "## Name|## Purpose|## Expertise|## Personality|## Core Values|## Constraints|## Done Criteria|<!-- AIB:SOUL:END -->|" ] \
     || fail "SOUL.md sections: $order"
 grep -q '^approval: risky' "$B/agent.yaml" || fail "agent.yaml has no approval: risky"
-for f in CLAUDE.md AGENTS.md GEMINI.md; do
+for f in CLAUDE.md AGENTS.md; do
     grep -qx '## 새 작업을 받을 때' "$B/$f" || fail "$f has no '새 작업을 받을 때' block"
     grep -q '`SOUL.md` 읽기' "$B/$f" || fail "$f does not have the agent read SOUL.md at start"
     grep -q '그 SKILL.md를 먼저 읽고 따른다' "$B/$f" && grep -q 'learning-mode를 쓰고' "$B/$f" \
         || fail "$f has no skill line in '새 작업을 받을 때' (1.11)"
 done
+[ ! -e "$B/GEMINI.md" ] || fail "init created GEMINI.md (Gemini support was removed)"
 grep -q 'Make it yours' "$TMP/init.err" && grep -q 'SOUL.md' "$TMP/init.err" || fail "init does not tell the person what to customize"
 pass "new barrack: protocol block, SOUL Purpose/Done Criteria, approval: risky, init guidance"
 

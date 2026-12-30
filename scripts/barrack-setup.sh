@@ -239,7 +239,7 @@ _aib_check_candidates() {
 
 # --- Previews: run the real steps on a scratch copy, then compare -------------------
 _aib_preview_paths() {
-    printf '%s\n' SESSIONS.md .gitignore agent.yaml SOUL.md RULES.md GROWTH.md CLAUDE.md AGENTS.md GEMINI.md .claude/settings.json
+    printf '%s\n' SESSIONS.md .gitignore agent.yaml SOUL.md RULES.md GROWTH.md CLAUDE.md AGENTS.md .claude/settings.json
     (cd "$TEMPLATE_DIR" && find . -type f -not -name .sync-manifest -not -name .managed-hashes -not -name .DS_Store -not -name '._*' | sed 's|^\./||')
 }
 

@@ -55,14 +55,15 @@ B1=$(make_fixture_barrack)
 
 "$AIB_BIN" sync "$B1" >/dev/null 2>&1 || fail "sync failed on fixture"
 
-for cfg in CLAUDE.md GEMINI.md AGENTS.md; do
+for cfg in CLAUDE.md AGENTS.md; do
     grep -q "<!-- AIB:SKILLS:START -->" "$B1/$cfg" || fail "$cfg missing SKILLS marker"
     grep -q "<!-- AIB:SKILLS:END -->" "$B1/$cfg" || fail "$cfg missing SKILLS end marker"
     # Verify the table row actually rendered (not just the slug name appearing somewhere)
     grep -qE '^\| `council` \|.*Cross-LLM debate' "$B1/$cfg" || fail "$cfg missing council row with description"
     grep -qE '^\| `kanban` \|.*Lightweight kanban board' "$B1/$cfg" || fail "$cfg missing kanban row with description"
 done
-pass "Test 1: inject_skills_section populates all three .md files"
+[ ! -e "$B1/GEMINI.md" ] || fail "sync created GEMINI.md (Gemini support was removed)"
+pass "Test 1: inject_skills_section populates CLAUDE.md and AGENTS.md, no GEMINI.md"
 
 # --- Test 2: sync is idempotent for skills section ---
 B2=$(make_fixture_barrack)
@@ -200,9 +201,10 @@ cmp -s "$L/skills/learning-mode/SKILL.md" "$(cd "$(dirname "$0")/.." && pwd)/tem
 for client_dir in .claude .agents; do
     [ "$(readlink "$L/$client_dir/skills/learning-mode")" = "../../skills/learning-mode" ] || fail "$client_dir/skills/learning-mode link missing"
 done
-for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
+for cfg in CLAUDE.md AGENTS.md; do
     grep -q '^| `learning-mode` |' "$L/$cfg" || fail "$cfg skills table has no learning-mode row"
 done
+[ ! -e "$L/GEMINI.md" ] || fail "init created GEMINI.md (Gemini support was removed)"
 "$AIB_BIN" skills doctor "$L" >/dev/null 2>&1 || fail "skills doctor: $("$AIB_BIN" skills doctor "$L" 2>&1 | tail -3)"
 grep -qF 'Registered skills: 3. 요청이 아래 설명에 맞으면 Source의 SKILL.md를 먼저 읽고 따른다.' "$L/CLAUDE.md" || fail "skills table header is not the 1.11 line with three default skills (1.15): $(grep 'Registered skills' "$L/CLAUDE.md")"
 grep -q "Read the file path's SKILL.md body before invoking." "$L/AGENTS.md" && fail "old English header still in AGENTS.md"
@@ -214,7 +216,7 @@ cmp -s "$L/skills/deepen/SKILL.md" "$(cd "$(dirname "$0")/.." && pwd)/templates/
 for client_dir in .claude .agents; do
     [ "$(readlink "$L/$client_dir/skills/deepen")" = "../../skills/deepen" ] || fail "$client_dir/skills/deepen link missing"
 done
-for cfg in CLAUDE.md AGENTS.md GEMINI.md; do
+for cfg in CLAUDE.md AGENTS.md; do
     grep -q '^| `deepen` |' "$L/$cfg" || fail "$cfg skills table has no deepen row"
 done
 pass "Test 12: deepen default skill, links, table row"

@@ -14,13 +14,14 @@ pass() { echo "PASS: $1"; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 AIB_SOURCE_ONLY=1 source "$AIB_BIN"
 set +e
-mkdir -p "$TMP/b/sessions" "$TMP/stubs"
+mkdir -p "$TMP/b/sessions" "$TMP/stubs" "$TMP/codex-home"
+export AIB_CODEX_HOOKS=0 CODEX_HOME="$TMP/codex-home"   # never touch the real Codex config
 cp "$TEMPLATE_DIR/SESSIONS.md" "$TMP/b/SESSIONS.md"
 touch "$(dirname "$TMP/b/SESSIONS.md")/agent.yaml"  # a barrack (hooks act only there)
 cd "$TMP/b" || fail "cd"
 
 # The "agent" writes its own records into its session file, as the protocol requires.
-cat > "$TMP/stubs/gemini" <<'SH'
+cat > "$TMP/stubs/codex" <<'SH'
 #!/bin/bash
 f="sessions/${MAP_SESSION_ID}.md"
 sed -i '' 's/^- \*\*Task\*\*: .*/- **Task**: agent task/' "$f" 2>/dev/null || sed -i 's/^- \*\*Task\*\*: .*/- **Task**: agent task/' "$f"
@@ -34,10 +35,10 @@ cat > "$TMP/stubs/claude" <<SH
 touch "$TMP/claude_invoked"
 printf '## Log\n- [00:00] FAKE-SUMMARY\n'
 SH
-chmod +x "$TMP/stubs/gemini" "$TMP/stubs/claude"
+chmod +x "$TMP/stubs/codex" "$TMP/stubs/claude"
 
-PATH="$TMP/stubs:$PATH" "$AIB_BIN" start gemini "wrapper task" </dev/null >/dev/null 2>&1 || fail "aib start exited non-zero"
-SID="$(ls sessions/gemini-*.md | head -1 | xargs basename | sed 's/\.md$//')"
+PATH="$TMP/stubs:$PATH" "$AIB_BIN" start codex "wrapper task" </dev/null >/dev/null 2>&1 || fail "aib start exited non-zero"
+SID="$(ls sessions/codex-2*.md | head -1 | xargs basename | sed 's/\.md$//')"
 MD="sessions/${SID}.md"
 [ -n "$SID" ] || fail "no wrapper session created"
 grep -q '^- \*\*Status\*\*: completed' "$MD" || fail "wrapper did not complete the session"

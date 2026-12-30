@@ -1,5 +1,29 @@
 # Changelog
 
+## [Unreleased]
+
+aib now supports Claude Code and Codex CLI only. Gemini CLI support is gone.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # in each barrack: refreshes CLAUDE.md, AGENTS.md and the council skill
+```
+
+aib does not delete anything Gemini left behind. If you no longer use Gemini CLI, clean up by hand (README, "Gemini 지원 제거"):
+- `GEMINI.md` in each barrack is no longer refreshed. Move anything you wrote outside the aib markers, then delete it.
+- In `~/.gemini/settings.json`, remove the `hooks.SessionStart` / `hooks.SessionEnd` entries whose command is `aib hook start gemini` / `aib hook end gemini`. Back the file up first and leave other hooks alone.
+
+### Removed
+- **`aib start gemini`** and **`aib council --gemini`**. A council is always Claude + Codex, in every mode.
+- **`aib init` and `aib sync` no longer create, update or delete `GEMINI.md`**, and `aib init` no longer touches `~/.gemini/settings.json`. The protocol and the Available Skills block go to `CLAUDE.md` and `AGENTS.md` only.
+- **A Gemini hook installed by an earlier aib does nothing**: `aib hook start gemini` and `aib hook end gemini` are ignored.
+- The council skill and the barrack templates no longer mention Gemini. A council skill that aib shipped is replaced by `aib sync`; one you edited is kept, with a warning.
+
+### Not changed
+- Earlier Gemini session records (`sessions/gemini-*.md`, their `.raw` captures and seals) stay as they are, and the entries below about Gemini are history.
+
 ## [1.21.0] - 2026-12-30
 
 The usage records can live outside the machine, and they now cover the calls that leave no transcript.

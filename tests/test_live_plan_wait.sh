@@ -53,7 +53,7 @@ AIB_LIVE_PID=$$ "$AIB_BIN" hook event claude PreToolUse </dev/null || fail "empt
 pass "malformed/empty payload stays working"
 
 # Other clients keep their own mapping (Codex has no such tools here).
-pre '{"tool_name":"ExitPlanMode"}' gemini
+pre '{"tool_name":"ExitPlanMode"}' codex
 [ "$(state)" = working ] || fail "non-claude client unaffected"
 pass "non-claude client unaffected"
 

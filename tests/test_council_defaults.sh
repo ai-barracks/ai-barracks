@@ -59,13 +59,16 @@ jq -e '
     and .config.agents.claude.enabled == true
     and .config.agents.claude.model == "runtime-default"
     and .config.agents.claude.effort == "runtime-default"
-    and .config.agents.gemini.enabled == false
+    and (.config.agents | has("gemini") | not)
     and .config.agents.codex.enabled == true
     and .config.agents.codex.model == "runtime-default"
     and .config.agents.codex.effort == "runtime-default"
 ' "$TMP/out.json" >/dev/null || fail "manifest does not contain expected council defaults"
 
 jq -e '.rounds_data[0].agents.claude.tokens.total == 51 and .rounds_data[0].agents.codex.tokens.total == 68' "$TMP/out.json" >/dev/null || fail "per-call usage missing/wrong"
+# Gemini support was removed: no gemini key anywhere in the manifest.
+jq -e '[paths | .[] | strings | select(test("gemini"; "i"))] | length == 0' "$TMP/out.json" >/dev/null \
+    || fail "manifest still has a gemini key: $(jq -c '[paths | select(any(.[]; strings | test("gemini"; "i")))]' "$TMP/out.json")"
 
 if grep -q -- '--model\|--effort\|model_reasoning_effort=' "$COUNCIL_STUB_CALLS"; then
     fail "default call unexpectedly pins a model/effort"

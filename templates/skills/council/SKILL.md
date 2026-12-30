@@ -10,7 +10,7 @@ growth_origin: "manual"
 
 # LLM Council — 멀티라운드 교차 리뷰
 
-Claude Code와 Codex CLI(모델과 effort는 각 CLI의 기본값)가 같은 주제를 두고 여러 라운드 토론한 뒤 합의안을 낸다. Gemini는 기본에서 빠져 있고 `--gemini`로 넣는다.
+Claude Code와 Codex CLI(모델과 effort는 각 CLI의 기본값)가 같은 주제를 두고 여러 라운드 토론한 뒤 합의안을 낸다.
 
 ## 언제
 
@@ -44,9 +44,9 @@ aib council -m pipeline -o sessions/<세션ID>.council-<주제>.md "ClickHouse �
 
 | Mode | 동작 | When |
 |------|------|------|
-| `debate` (default) | Claude+Codex 병렬 → 교차 리뷰 → 합의 (`--gemini` 시 3자 토론) | 일반 결정 |
+| `debate` (default) | Claude+Codex 병렬 → 교차 리뷰 → 합의 | 일반 결정 |
 | `adversarial` | 매 라운드 반대론자 1명 순환 — 반증할 원자료·검사·다른 가설을 낸다 | 그룹 사고 회피 필요 |
-| `pipeline` | Claude(plan/impl) → Codex(review), `--gemini` 시 Gemini(plan) | 역할 분담 명확한 작업 |
+| `pipeline` | Claude(plan/impl) → Codex(review) | 역할 분담 명확한 작업 |
 
 ## Outputs
 
@@ -56,7 +56,7 @@ aib council -m pipeline -o sessions/<세션ID>.council-<주제>.md "ClickHouse �
 
 ## Constraints
 
-- Claude·Codex CLI가 설치·로그인되어 있어야 한다(`--gemini`면 Gemini CLI도).
+- Claude·Codex CLI가 설치·로그인되어 있어야 한다.
 - 참가자 기본 타임아웃 300초(큰 주제는 `--timeout`으로 늘린다).
 - 여러 라운드는 토큰 비용이 크다 — 사소한 결정에는 쓰지 않는다.
 

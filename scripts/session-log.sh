@@ -128,7 +128,7 @@ _session_log_client() {
     if [ -n "${AIB_LIVE_PID:-}" ]; then echo "${AIB_LIVE_CLIENT:-claude}"; return 0; fi
     while [ "${p:-0}" -gt 1 ] && [ "$hops" -lt 8 ]; do
         comm="$(ps -o comm= -p "$p" 2>/dev/null)" || comm=""
-        case "${comm##*/}" in claude|codex|gemini) echo "${comm##*/}"; return 0 ;; esac
+        case "${comm##*/}" in claude|codex) echo "${comm##*/}"; return 0 ;; esac
         p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" || p=""
         hops=$((hops + 1))
     done

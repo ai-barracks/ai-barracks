@@ -1,6 +1,6 @@
 # Session & Memory Protocol
 
-모든 LLM 세션(Claude, Gemini, Codex)이 동일하게 따르는 프로토콜.
+모든 LLM 세션(Claude, Codex)이 동일하게 따르는 프로토콜.
 이를 통해 서로 다른 인터페이스/모델 간 세션 인지와 지식 공유를 달성한다.
 상세 가이드는 docs/ 참조.
 

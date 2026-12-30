@@ -8,7 +8,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "PASS: $1"; }
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-export AIB_REGISTRY="$TMP/reg.json" AIB_NO_UPDATE_CHECK=1 AIB_CLAUDE_SETTINGS="$TMP/cs.json" AIB_GEMINI_SETTINGS="$TMP/gs.json" AIB_CODEX_HOOKS=0
+export AIB_REGISTRY="$TMP/reg.json" AIB_NO_UPDATE_CHECK=1 AIB_CLAUDE_SETTINGS="$TMP/cs.json" AIB_CODEX_HOOKS=0 CODEX_HOME="$TMP/codex-home"
 BR="$TMP/barrack"; mkdir -p "$BR/wiki"; cd "$BR" || fail cd; touch agent.yaml
 cat > RULES.md <<'R'
 # Rules

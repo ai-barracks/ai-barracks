@@ -117,6 +117,7 @@ sub header_of {
 
 sub client_short {
     my ($c) = @_;
+    # Gemini: only past records from before its support was removed still name it.
     return $c =~ /claude/i ? 'Claude' : $c =~ /codex/i ? 'Codex' : $c =~ /gemini/i ? 'Gemini' : ($c eq '' ? '?' : $c);
 }
 

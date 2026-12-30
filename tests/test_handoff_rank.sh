@@ -176,7 +176,7 @@ pass "t_hash_context_and_case"
 
 # --- Aliases template: aib init creates it, aib sync scaffolds it once and keeps edits ---
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
-export AIB_REGISTRY="$TMP/reg.json" AIB_CLAUDE_SETTINGS="$TMP/cs.json" AIB_GEMINI_SETTINGS="$TMP/gs.json" AIB_CODEX_HOOKS=0 AIB_NO_UPDATE_CHECK=1
+export AIB_REGISTRY="$TMP/reg.json" AIB_CLAUDE_SETTINGS="$TMP/cs.json" AIB_CODEX_HOOKS=0 CODEX_HOME="$TMP/codex-home" AIB_NO_UPDATE_CHECK=1
 "$AIB_BIN" init "$TMP/fresh" >/dev/null 2>&1 || fail "init"
 [ -f "$TMP/fresh/wiki/Aliases.md" ] || fail "init did not create wiki/Aliases.md"
 rm "$TMP/fresh/wiki/Aliases.md"
