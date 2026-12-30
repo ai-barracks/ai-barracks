@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [1.19.0] - 2026-12-30
+
+aib shows where the tokens go on this machine, and whether the prompt cache works at all.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib usage --all                           # reads what is there; do it within 30 days, before Claude Code deletes old transcripts
+```
 
 ### Added
 - **`aib usage [--days N] [--all] [--json]`** shows the tokens Claude Code and Codex used in this barrack, or everywhere on this machine: per model, main conversation and subagents, and day. It reads the transcripts on this machine, calls no model and sends nothing.
@@ -10,6 +19,10 @@
   - Every transcript gets one small record in `~/.aib/usage` (numbers, model names and the folder, no text; mode 0600), which stays when Claude Code deletes the transcript after about 30 days. `aib usage` brings them up to date, and so does the first session start of a day, in the background. Turn that off with `aib defaults set usage off` or `AIB_USAGE=off`.
   - Nothing about usage is put into an agent's context.
   - Not included: calls that leave no transcript (`aib council`, `aib verify`), claude.ai and other machines. Codex's compressed rollouts (`.jsonl.zst`) need `zstd`; without it they are counted as unread. Requests copied into a forked conversation can count twice.
+
+### Known limits
+- The records stay on this machine and are lost with it. There is no export yet.
+- Not run on a real Linux machine, only with stand-ins for GNU `stat` and `date`. With GNU `stat`, registering a barrack fails there without a message. That is older than this version, and barracks then show up in `aib usage --all` as folders outside a barrack.
 
 ## [1.18.1] - 2026-12-30
 
