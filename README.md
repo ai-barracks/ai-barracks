@@ -43,7 +43,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🪜 더 높게, 더 깊게** | [Felix Rieseberg, 2026](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) | 모델에게 요청 너머의 결과까지 맡기고, 판정은 모델 밖의 도구가 한다 — 먼저 템플릿이 옛 배럭과 새 배럭에 실제로 닿게: 배럭마다 쓰지 않는 기능을 점검하고, 새 배럭은 폴더에서 확인 명령을 찾아 세팅한다. 확인 명령은 aib가 돌려 종료 코드로 판정하고, 원할 때는 요청을 더 깊은 버전으로 다시 써서 고르게 한다 ([설계 노트](#설계-노트-rieseberg-글을-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
-여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
+여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다. CC 2.17.0부터 배럭을 만들 때 aib 1.22.0 미만이거나 버전을 확인할 수 없으면 다른 CLI의 전역 hook 변경 가능성을 먼저 안내합니다.
 
 ---
 

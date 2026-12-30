@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.22.0] - 2026-12-30
 
 aib now supports Claude Code and Codex CLI only. Gemini CLI support is gone.
 
@@ -19,7 +19,7 @@ aib does not delete anything Gemini left behind. If you no longer use Gemini CLI
 - **`aib start gemini`** and **`aib council --gemini`**. A council is always Claude + Codex, in every mode.
 - **`aib init` and `aib sync` no longer create, update or delete `GEMINI.md`**, and `aib init` no longer touches `~/.gemini/settings.json`. The protocol and the Available Skills block go to `CLAUDE.md` and `AGENTS.md` only.
 - **A Gemini hook installed by an earlier aib does nothing**: `aib hook start gemini` and `aib hook end gemini` are ignored.
-- The council skill and the barrack templates no longer mention Gemini. A council skill that aib shipped is replaced by `aib sync`; one you edited is kept, with a warning.
+- The council skill and the barrack templates no longer offer Gemini. A council skill that aib shipped is replaced by `aib sync`; one you edited is kept, with a warning.
 
 ### Not changed
 - Earlier Gemini session records (`sessions/gemini-*.md`, their `.raw` captures and seals) stay as they are, and the entries below about Gemini are history.
