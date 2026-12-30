@@ -11,15 +11,12 @@
 
 AIB_USAGE_DIR="${AIB_USAGE_DIR:-$HOME/.aib/usage}"
 _AIB_USAGE_DAYS=14
-_AIB_USAGE_EVERY=72000   # seconds between background runs: once a day, whenever the day starts
 _AIB_USAGE_SCRIPTS="$(dirname "$TEMPLATE_DIR")/scripts"
-
-# GNU stat first: `stat -f` there means something else and prints to stdout.
-_aib_usage_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
 
 # Transcripts on disk: client, key, size, mtime (with fractions), path. A name with a tab or a
 # line break does not come out as five fields and is dropped. What find could not open is one
-# line more, which no record will ever match: it stays unread.
+# line more, which no record will ever match: it stays unread. GNU stat is asked first: `-f`
+# means something else there and prints to stdout.
 _aib_usage_sources() {
     local claude="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" codex="${CODEX_HOME:-$HOME/.codex}/sessions" fmt=(-f '%z%t%Fm%t%N')
     stat -c %s / >/dev/null 2>&1 && fmt=(-c $'%s\t%.9Y\t%n')
@@ -64,21 +61,23 @@ _aib_usage_collect() {
 
 # _aib_usage_daily: from the SessionStart hook. Says nothing and never fails the start.
 _aib_usage_daily() {
-    local last="$AIB_USAGE_DIR/.last" at tmp detach=(nohup)
+    local last="$AIB_USAGE_DIR/.last" today at="" tmp f detach=(nohup)
     case "${AIB_USAGE:-}" in
         off|0|false) return 0 ;;
         on|1|true) ;;
-        *) [ "$(_aib_default usage 2>/dev/null)" = on ] || return 0 ;;   # also when the switch cannot be read
+        *) f="$(_aib_defaults_file 2>/dev/null)" && { [ ! -e "$f" ] || jq -e 'type == "object"' "$f" >/dev/null 2>&1; } || return 0
+           [ "$(_aib_default usage 2>/dev/null)" = on ] || return 0 ;;   # a switch that cannot be read may say off
     esac
-    command -v jq >/dev/null 2>&1 && [ -r "$_AIB_USAGE_SCRIPTS/usage-scan.sh" ] || return 0
-    if [ -f "$last" ] && [ ! -L "$last" ]; then
-        at="$(_aib_usage_mtime "$last")"
-        [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt "$_AIB_USAGE_EVERY" ] && return 0
-    fi
+    command -v jq >/dev/null 2>&1 || return 0
+    for f in usage-scan.sh usage-common.jq usage-claude.jq usage-codex.jq; do [ -r "$_AIB_USAGE_SCRIPTS/$f" ] || return 0; done
+    today="$(date +%Y-%m-%d)"
+    if [ -f "$last" ] && [ ! -L "$last" ]; then read -r at 2>/dev/null < "$last" || true; fi
+    [ "$at" != "$today" ] || return 0
     # Marked before the run, so sessions starting together do it once. By rename: whatever has
     # the name (a link, a pipe) is replaced, never written to.
     [ ! -d "$last" ] || return 0
     tmp="$(umask 077; mkdir -p "$AIB_USAGE_DIR" 2>/dev/null && mktemp "$last.XXXXXX" 2>/dev/null)" || return 0
+    echo "$today" 2>/dev/null > "$tmp" || true
     mv -f "$tmp" "$last" 2>/dev/null || { rm -f "$tmp"; return 0; }
     if [ "${AIB_USAGE_SYNC:-}" = 1 ]; then _aib_usage_collect 2 /dev/null >/dev/null 2>&1 || true; return 0; fi
     # In a session of its own, as the transcript archive does: a closed pane must not kill it.
@@ -104,7 +103,7 @@ _AIB_USAGE_TEXT_JQ='
         (.cache[] | "  \(.model): \($state[.state])" + (if .reread != null then " · 5분 안에 이어진 요청 \(.samples)회에서 앞 대화의 \(.reread | pct)를 캐시로 읽음" else "" end)
             + (if .client == "claude" and .ttl != null then " · \($ttl[.ttl])" else "" end)) end),
       (if (.notices | length) > 0 then "", "알림" else empty end),
-      (.notices[] | "  " + (if .id == "cache_off" then "[문제] \(.model): 캐시가 작동하지 않습니다. 요청마다 대화 전체가 새 입력으로 들어갑니다." + (if .client == "claude" then " API 중계 서버를 쓰면 cache_control을 그대로 넘기는지, DISABLE_PROMPT_CACHING이 켜져 있는지 확인하세요." else "" end)
+      (.notices[] | "  " + (if .id == "cache_off" then "[문제] \(.model): 캐시가 작동하지 않습니다. 요청마다 대화 대부분이 새 입력으로 들어갑니다." + (if .client == "claude" then " API 중계 서버를 쓰면 cache_control을 그대로 넘기는지, DISABLE_PROMPT_CACHING이 켜져 있는지 확인하세요." else "" end)
           elif .id == "cache_partial" then "[주의] \(.model): 앞 대화의 \(.reread | pct)만 캐시로 읽었습니다." + (if .client == "claude" then " API 중계 서버가 cache_control 일부를 지우거나, 대화 도중 앞부분(도구 목록·지침)이 자주 바뀔 수 있습니다." else "" end)
           elif .id == "usage_missing" then "[문제] \(.model): 요청 \(.requests)회 중 \(.no_usage)회는 사용량이 기록되지 않아 합계에 없습니다."
           elif .id == "ttl_unknown" then "[참고] \(.model): 캐시 수명(5분·1시간)이 기록에 없어, 쉰 뒤 다시 쓴 양을 다 가려내지 못합니다."
@@ -118,7 +117,7 @@ _AIB_USAGE_TEXT_JQ='
               | (map(.[$k + "_n"]) | add) as $n | (map(.[$k + (if $k == "start" then "_fresh" else "_tokens" end)]) | add) as $t
               | select($n > 0) | ($t | h | pad(8)) + "  \($label) · \($n)회") end),
       (if .barracks != null and (.barracks | length) > 0 then "", "배럭별", head, (.barracks | sort_by(-(.input + writes + .read))[] | cells + "  \(.name // "배럭 밖") · \(who)") else empty end),
-      (if (.by_day | length) > 0 then "", "날짜별 (최근 14일)", head,
+      (if (.by_day | length) > 0 then "", "날짜별 (기록이 있는 최근 14일)", head,
           (.by_day | group_by(.day) | .[-14:][] | . as $d | (reduce $d[] as $r ({}; reduce ("requests", "input", "write_5m", "write_1h", "write_unknown", "read", "output") as $k (.; .[$k] = (.[$k] // 0) + $r[$k]))) | cells + "  \($d[0].day)") else empty end)'
 
 _aib_usage_json() {   # <days> <path of one barrack or ""> <file with what could not be read>

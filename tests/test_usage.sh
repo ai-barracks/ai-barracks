@@ -117,6 +117,13 @@ claude st1 10T07:30:00 5 500 24500 1 1h "$TMP/b" shared > "$P/66666666-5555-4111
 [ "$(row shared '.[0] | [.start_tokens, .start_fresh]')" = '[25005,505]' ] || fail "a start that found its prefix in the cache: $(row shared .)"
 { claude un1 10T07:40:00 6000 0 0 1 none "$TMP/b" undated | jq -c 'del(.timestamp)'; claude un2 10T07:40:00 6000 0 0 1 none "$TMP/b" undated | jq -c '.timestamp = "2199-01-01T00:00:00Z"'; } > "$P/66666666-6666-4111-8111-111111111111.jsonl"
 usage | jq -e '.undated == 2 and ([.rows[] | select(.model == "undated")] == []) and ([.notices[].id] | index("undated")) != null' >/dev/null || fail "requests without a usable date: $(usage | jq -c '[.undated, .notices]')"
+{ claude half 10T07:50:00 7000 0 0 0 none "$TMP/b" half; claude half 10T07:50:01 0 0 0 9 none "$TMP/b" half; } > "$P/66666666-7777-4111-8111-111111111111.jsonl"
+[ "$(row half '.[0] | [.requests, .input, .output, .no_usage]')" = '[1,7000,9,0]' ] || fail "input in one line, output in the next: $(row half .)"
+# the lifetime belongs to the model that wrote; a clock that was wrong once does not count for the rest
+{ claude tt1 10T07:51:00 5 5000 0 1 5m "$TMP/b" writer; claude tt2 10T07:52:00 6000 0 0 1 none "$TMP/b" 'plain[1m]'; claude tt3 10T08:02:00 6000 0 0 1 none "$TMP/b" 'plain[1m]'; } > "$P/66666666-8888-4111-8111-111111111111.jsonl"
+[ "$(row 'plain[1m]' '.[0] | [.switch_n, .gap_5m_n, .idle_n]')" = '[1,1,0]' ] || fail "lifetime of another model: $(row 'plain[1m]' .)"
+{ claude ck1 10T07:53:00 5 5000 0 1 1h "$TMP/b" clock | jq -c '.timestamp = "2199-01-01T00:00:00Z"'; claude ck2 10T07:54:00 5 100 5000 1 1h "$TMP/b" clock; claude ck3 10T07:55:00 5 100 5100 1 1h "$TMP/b" clock; } > "$P/66666666-9999-4111-8111-111111111111.jsonl"
+[ "$(row clock '.[0].warm_n')" = 1 ] || fail "one wrong time stopped the rest: $(row clock .)"
 pass "odd records do not cost the others, and nothing is put into a wrong period"
 
 # --- 6c. Files that are not as expected -------------------------------------------------------------
@@ -192,6 +199,12 @@ again; on="$(hook)" || fail "hook"; [ "$(kept)" -gt 0 ] || fail "session start d
 [ "$(shape <<<"$on")" = "$(shape <<<"$off")" ] || fail "the agent reads something else: $(diff <(shape <<<"$off") <(shape <<<"$on"))"
 find "$AIB_USAGE_DIR" -name '*.json' -delete; hook >/dev/null || fail "second hook of the day"
 [ "$(kept)" = 0 ] || fail "collected twice on one day"
+# a day is a day, not a number of hours
+date -v-1d +%F > "$AIB_USAGE_DIR/.last" 2>/dev/null || date -d yesterday +%F > "$AIB_USAGE_DIR/.last"; hook >/dev/null; [ "$(kept)" -gt 0 ] || fail "not collected on the next day"
+find "$AIB_USAGE_DIR" -name '*.json' -delete; touch -t 202001010000 "$AIB_USAGE_DIR/.last"; hook >/dev/null; [ "$(kept)" = 0 ] || fail "collected twice on one day (old mark)"
+# a settings file that cannot be read may say off
+rm -rf "$AIB_USAGE_DIR"; echo '{"usage":"off",' > "$TMP/broken.json"; AIB_DEFAULTS="$TMP/broken.json" hook >/dev/null || fail "start with a broken defaults.json"
+[ ! -e "$AIB_USAGE_DIR" ] || fail "collected although defaults.json cannot be read"; mkdir -p "$AIB_USAGE_DIR"
 # the mark of the last run is a file of ours, or it is not touched and nothing waits for it
 echo precious > "$TMP/victim"; touch -t 202001010000 "$TMP/victim"; rm -f "$AIB_USAGE_DIR/.last"; ln -s "$TMP/victim" "$AIB_USAGE_DIR/.last"
 hook >/dev/null || fail "hook with a linked mark"; [ "$(cat "$TMP/victim")" = precious ] || fail "wrote through a link"
@@ -203,9 +216,11 @@ for n in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/slow.pid" ] && break; sleep 0.2; do
 [ -n "$o" ] && [ "$t" -lt 20 ] || fail "session start waited ${t}s for the background run"
 # an update that brought only some of the files: no run without the switch or the reader, no broken start
 mkdir "$TMP/part"; cp -R "$(dirname "$AIB")/../bin" "$(dirname "$AIB")/../scripts" "$(dirname "$AIB")/../templates" "$TMP/part/"; rm -rf "$AIB_USAGE_DIR"
-mv "$TMP/part/scripts/usage-scan.sh" "$TMP/scan"; BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start without usage-scan.sh"
-[ ! -e "$AIB_USAGE_DIR/.last" ] || fail "a run that could not happen was marked as done"
-mv "$TMP/scan" "$TMP/part/scripts/usage-scan.sh"; sed '/usage: (if .usage/d' "$TMP/part/scripts/barrack-setup.sh" > "$TMP/setup"; cp "$TMP/setup" "$TMP/part/scripts/barrack-setup.sh"
+for f in usage-scan.sh usage-common.jq usage-claude.jq usage-codex.jq; do
+    mv "$TMP/part/scripts/$f" "$TMP/away"; BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start without $f"
+    [ ! -e "$AIB_USAGE_DIR/.last" ] || fail "a run that could not happen was marked as done (no $f)"; mv "$TMP/away" "$TMP/part/scripts/$f"
+done
+sed '/usage: (if .usage/d' "$TMP/part/scripts/barrack-setup.sh" > "$TMP/setup"; cp "$TMP/setup" "$TMP/part/scripts/barrack-setup.sh"
 BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start with an older barrack-setup.sh"; [ "$(kept)" = 0 ] || fail "collected although the switch cannot be read"
 rm "$TMP/part/scripts/usage.sh"; BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start without usage.sh"
 rm -rf "$AIB_USAGE_DIR"
@@ -222,7 +237,7 @@ pass "collected once a day in the background, switchable, never in the agent's c
 
 # --- 10. Text and options -----------------------------------------------------------------------
 txt="$(cd "$TMP/b" && "$AIB" usage --days 9999 2>/dev/null)" || fail "text"
-grep -q '캐시가 작동하지 않습니다' <<<"$txt" && grep -q 'claude-sonnet-5-6' <<<"$txt" && grep -q '하위' <<<"$txt" && [ "$(grep -o '\[문제\]\|\[주의\]\|\[참고\]' <<<"$txt" | LC_ALL=C uniq | tr -d '\n')" = '[문제][주의][참고]' ] && ! grep -q "$(printf '\033')" <<<"$txt" || fail "text: $txt"
+grep -q '캐시가 작동하지 않습니다' <<<"$txt" && grep -q '대부분이 새 입력' <<<"$txt" && grep -q '기록이 있는 최근 14일' <<<"$txt" && grep -q 'claude-sonnet-5-6' <<<"$txt" && grep -q '하위' <<<"$txt" && [ "$(grep -o '\[문제\]\|\[주의\]\|\[참고\]' <<<"$txt" | LC_ALL=C uniq | tr -d '\n')" = '[문제][주의][참고]' ] && ! grep -q "$(printf '\033')" <<<"$txt" || fail "text: $txt"
 sed -n 1,3p <<<"$txt" | grep -q '캐시' || fail "the state of the cache comes first: $txt"
 grep -q 'inner' <<<"$(cd "$TMP/b" && "$AIB" usage --all --days 9999 2>/dev/null)" || fail "--all text"
 AIB_USAGE_DIR="$TMP/empty" CLAUDE_CONFIG_DIR="$TMP/nc" CODEX_HOME="$TMP/nx" usage | jq -e '.rows == [] and .notices == []' >/dev/null || fail "no transcripts at all"

@@ -5,7 +5,7 @@
 def obj: if type == "object" then . else {} end;
 def text: if type == "string" then . else null end;
 def num: if type == "number" and . >= 0 then . else 0 end;
-def ident: if type == "string" and test("^[A-Za-z0-9._:/@-]{1,120}$") then . else "other" end;
+def ident: if type == "string" and test("^[A-Za-z0-9._:/@\\[\\]-]{1,120}$") then . else "other" end;
 def epoch: if type == "string" then (try (.[0:19] + "Z" | fromdateiso8601) catch null) else null end;
 def day: if . == null then "unknown" else strflocaltime("%Y-%m-%d") end;
 def bump($k; $add): .rows[$k] = reduce ($add | to_entries[]) as $e (.rows[$k] // {}; .[$e.key] = (.[$e.key] // 0) + $e.value);
@@ -34,7 +34,7 @@ def track($agent; $k; $c):
            + (if $p.ttl != null and $gap > $p.ttl and $again >= 1024 then {idle_n: 1, idle_tokens: $again} else {} end)
        end) as $why
     | bump($k; $why)
-    | .st[$agent] = {ctx: $c.ctx, t: ([$c.t, $p.t] | max), model: $c.model, ttl: ($c.ttl // $p.ttl)};
+    | .st[$agent] = {ctx: $c.ctx, t: $c.t, model: $c.model, ttl: ($c.ttl // (if $c.model == $p.model then $p.ttl else null end))};
 
 def record($client): {schema: 1, client: $client, key: $key, size: $size, mtime: $mtime, cwd,
     rows: [.rows | to_entries[] | (.key | split("\t")) as $k | {day: $k[0], who: $k[1], model: $k[2]} + .value]};

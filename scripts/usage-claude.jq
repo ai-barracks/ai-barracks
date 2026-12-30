@@ -1,6 +1,6 @@
 # A Claude Code transcript (lines as text) -> one usage record. A message is written once per
 # content block, so it counts once by message id and request id. Behind a gateway the usage may
-# come only with a later line: the fullest one is taken.
+# come only with a later line: the fullest input is taken, and the largest output.
 include "usage-common";
 def usage: (.message.usage | obj) as $u | ($u.cache_creation | obj) as $c
     | {in: ($u.input_tokens | num), read: ($u.cache_read_input_tokens | num), w: ($u.cache_creation_input_tokens | num),
@@ -21,8 +21,8 @@ reduce (inputs | fromjson? | select(type == "object")) as $r ({cwd: null, n: 0, 
             | .msg[$id] = {n: .n, agent: $agent, who: (if $side then "sub" else "main" end), model: ($r.message.model | ident),
                            t: ($r.timestamp | epoch), compact: (.compact[$agent] // false), u: $u}
             | .compact[$agent] = false
-          elif ($u | full) > (.msg[$id].u | full) then .msg[$id].u = $u
-          else . end
+          else ([$u.out, .msg[$id].u.out] | max) as $out
+            | (if ($u | full) > (.msg[$id].u | full) then .msg[$id].u = $u else . end) | .msg[$id].u.out = $out end
       else . end)
 | reduce (.msg | to_entries | map(.value) | sort_by(.n)[]) as $m ({cwd, st: {}, compact: {}, rows: {}};
     $m.u as $u | ($u.in + $u.w + $u.read) as $ctx | "\($m.t | day)\t\($m.who)\t\($m.model)" as $k
