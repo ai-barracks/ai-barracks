@@ -22,6 +22,6 @@ pick() {
 mkdir -p "$(dirname "$dest")" || exit 1
 tmp="$(mktemp "$dest.tmp.XXXXXX")" || exit 1
 trap 'rm -f "$tmp"' EXIT
-text | pick | jq -nRc -L "$here" --arg key "$key" --argjson size "$size" --argjson mtime "$mtime" --arg place "$place" \
+text | pick | jq -nRc -L "$here" --arg key "$key" --argjson size "$size" --arg mtime "$mtime" --arg place "$place" \
     -f "$here/usage-$client.jq" > "$tmp" 2>/dev/null || exit 1
 [ -s "$tmp" ] && mv -f "$tmp" "$dest"

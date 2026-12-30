@@ -14,19 +14,24 @@ _AIB_USAGE_DAYS=14
 _AIB_USAGE_EVERY=72000   # seconds between background runs: once a day, whenever the day starts
 _AIB_USAGE_SCRIPTS="$(dirname "$TEMPLATE_DIR")/scripts"
 
-# Transcripts on disk: client, key, size, mtime, path. A name with a tab or a line break does
-# not come out as five fields and is dropped.
+# GNU stat first: `stat -f` there means something else and prints to stdout.
+_aib_usage_mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }
+
+# Transcripts on disk: client, key, size, mtime (with fractions), path. A name with a tab or a
+# line break does not come out as five fields and is dropped. What find could not open is one
+# line more, which no record will ever match: it stays unread.
 _aib_usage_sources() {
-    local claude="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" codex="${CODEX_HOME:-$HOME/.codex}/sessions" fmt=(-f '%z%t%m%t%N')
-    stat -c %s / >/dev/null 2>&1 && fmt=(-c $'%s\t%Y\t%n')
-    [ ! -d "$claude" ] || find "$claude/" -mindepth 2 -type f -name '*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null | _aib_usage_keys claude "$claude"
-    [ ! -d "$codex" ] || { find "$codex/" -type f -name '*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null
-        find "$codex/" -type f -name '*.jsonl.zst' -exec stat "${fmt[@]}" {} + 2>/dev/null; } | _aib_usage_keys codex "$codex"
+    local claude="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects" codex="${CODEX_HOME:-$HOME/.codex}/sessions" fmt=(-f '%z%t%Fm%t%N')
+    stat -c %s / >/dev/null 2>&1 && fmt=(-c $'%s\t%.9Y\t%n')
+    [ ! -d "$claude" ] || { find "$claude/" -mindepth 2 -type f -name '*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null || echo '!'; } | _aib_usage_keys claude "$claude"
+    [ ! -d "$codex" ] || { find "$codex/" -type f -name '*.jsonl' -exec stat "${fmt[@]}" {} + 2>/dev/null || echo '!'
+        find "$codex/" -type f -name '*.jsonl.zst' -exec stat "${fmt[@]}" {} + 2>/dev/null || echo '!'; } | _aib_usage_keys codex "$codex"
     return 0
 }
 _aib_usage_keys() {   # <client> <root>; a rollout that is there both plain and compressed counts once, plain
-    ROOT="$2/" LC_ALL=C awk -F'\t' -v OFS='\t' -v c="$1" 'BEGIN { root = ENVIRON["ROOT"] }
-        NF == 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+    ROOT="$2/" LC_ALL=C awk -F'\t' -v OFS='\t' -v c="$1" -v now="$(date +%s)" 'BEGIN { root = ENVIRON["ROOT"] }
+        $0 == "!" { if (!seen["?"]++) print c, "?", 0, now, "?"; next }
+        NF == 3 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+(\.[0-9]+)?$/ {
             i = index($3, root); if (i != 1) next
             key = substr($3, length(root) + 1); sub(/^\/+/, "", key); sub(/\.jsonl(\.zst)?$/, "", key)
             if (c == "claude" && split(key, part, "/") != 2 && key !~ /\/subagents\//) next
@@ -39,7 +44,7 @@ _aib_usage_records() { [ ! -d "$AIB_USAGE_DIR" ] || find "$AIB_USAGE_DIR/" -type
 # _aib_usage_pending < sources: those without a record of their present size and time.
 _aib_usage_pending() {
     awk -F'\t' 'NR == FNR { have[$1 FS $2] = $3 FS $4; next } have[$1 FS $2] != $3 FS $4' \
-        <(_aib_usage_records | jq -Rr 'fromjson? | select(.schema == 1) | [.client, .key, .size, .mtime] | @tsv'; echo) -
+        <(_aib_usage_records | jq -Rr 'fromjson? | select(.schema == 1) | "\(.client)\t\(.key)\t\(.size)\t\(.mtime)"'; echo) -
 }
 
 # _aib_usage_collect <how many at once> <file>: read what changed; <file> gets what could not be.
@@ -59,18 +64,28 @@ _aib_usage_collect() {
 
 # _aib_usage_daily: from the SessionStart hook. Says nothing and never fails the start.
 _aib_usage_daily() {
-    local last="$AIB_USAGE_DIR/.last" detach=(nohup)
+    local last="$AIB_USAGE_DIR/.last" at tmp detach=(nohup)
     case "${AIB_USAGE:-}" in
         off|0|false) return 0 ;;
         on|1|true) ;;
-        *) [ "$(_aib_default usage 2>/dev/null)" != off ] || return 0 ;;
+        *) [ "$(_aib_default usage 2>/dev/null)" = on ] || return 0 ;;   # also when the switch cannot be read
     esac
-    [ ! -f "$last" ] || [ $(( $(date +%s) - $(stat -f %m "$last" 2>/dev/null || stat -c %Y "$last" 2>/dev/null || echo 0) )) -ge "$_AIB_USAGE_EVERY" ] || return 0
-    (umask 077; mkdir -p "$AIB_USAGE_DIR" && : > "$last") 2>/dev/null || return 0   # first, so sessions starting together do it once
+    command -v jq >/dev/null 2>&1 && [ -r "$_AIB_USAGE_SCRIPTS/usage-scan.sh" ] || return 0
+    if [ -f "$last" ] && [ ! -L "$last" ]; then
+        at="$(_aib_usage_mtime "$last")"
+        [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt "$_AIB_USAGE_EVERY" ] && return 0
+    fi
+    # Marked before the run, so sessions starting together do it once. By rename: whatever has
+    # the name (a link, a pipe) is replaced, never written to.
+    [ ! -d "$last" ] || return 0
+    tmp="$(umask 077; mkdir -p "$AIB_USAGE_DIR" 2>/dev/null && mktemp "$last.XXXXXX" 2>/dev/null)" || return 0
+    mv -f "$tmp" "$last" 2>/dev/null || { rm -f "$tmp"; return 0; }
     if [ "${AIB_USAGE_SYNC:-}" = 1 ]; then _aib_usage_collect 2 /dev/null >/dev/null 2>&1 || true; return 0; fi
     # In a session of its own, as the transcript archive does: a closed pane must not kill it.
+    # The whole subshell lets go of stdout: bash 3.2 keeps one waiting for the run, and the hook's
+    # reader would wait with it.
     [ -x /usr/bin/perl ] && detach=(/usr/bin/perl -MPOSIX -e 'POSIX::setsid(); $SIG{HUP} = "IGNORE"; exec @ARGV or exit 127')
-    (cd / && "${detach[@]}" nice -n 10 "$SCRIPT_DIR/aib" usage --collect </dev/null >/dev/null 2>&1 &) 2>/dev/null || true
+    (cd / && "${detach[@]}" nice -n 10 "$SCRIPT_DIR/aib" usage --collect &) </dev/null >/dev/null 2>&1 || true
 }
 
 _AIB_USAGE_TEXT_JQ='
@@ -93,30 +108,35 @@ _AIB_USAGE_TEXT_JQ='
           elif .id == "cache_partial" then "[주의] \(.model): 앞 대화의 \(.reread | pct)만 캐시로 읽었습니다." + (if .client == "claude" then " API 중계 서버가 cache_control 일부를 지우거나, 대화 도중 앞부분(도구 목록·지침)이 자주 바뀔 수 있습니다." else "" end)
           elif .id == "usage_missing" then "[문제] \(.model): 요청 \(.requests)회 중 \(.no_usage)회는 사용량이 기록되지 않아 합계에 없습니다."
           elif .id == "ttl_unknown" then "[참고] \(.model): 캐시 수명(5분·1시간)이 기록에 없어, 쉰 뒤 다시 쓴 양을 다 가려내지 못합니다."
+          elif .id == "undated" then "[참고] 요청 \(.requests)회는 날짜가 없거나 오늘보다 뒤라서 합계에 없습니다."
           else "[참고] 읽지 못한 기록: Claude \(.claude)개, Codex \(.codex)개. 합계에 없거나 예전 값입니다. Codex의 압축 기록(.zst)은 zstd가 있어야 읽습니다." end)),
       (if (.rows | length) > 0 then "", head, (.rows[] | cells + "  \(who) · \(.model)") else empty end),
       ([.rows[] | select(.client == "claude")] | (map(writes) | add // 0) as $w
         | if $w == 0 then empty else
             "", "앞부분을 캐시에서 읽지 못하고 다시 보낸 이유 (Claude, 토큰)",
             ([["idle", "캐시 수명보다 오래 쉰 뒤 다시"], ["compact", "대화를 압축한 뒤"], ["start", "대화 시작(시스템·도구·규칙)"], ["switch", "모델을 바꾼 뒤"]][] as [$k, $label]
-              | (map(.[$k + "_n"]) | add) as $n | (map(.[$k + "_tokens"]) | add) as $t
+              | (map(.[$k + "_n"]) | add) as $n | (map(.[$k + (if $k == "start" then "_fresh" else "_tokens" end)]) | add) as $t
               | select($n > 0) | ($t | h | pad(8)) + "  \($label) · \($n)회") end),
       (if .barracks != null and (.barracks | length) > 0 then "", "배럭별", head, (.barracks | sort_by(-(.input + writes + .read))[] | cells + "  \(.name // "배럭 밖") · \(who)") else empty end),
       (if (.by_day | length) > 0 then "", "날짜별 (최근 14일)", head,
           (.by_day | group_by(.day) | .[-14:][] | . as $d | (reduce $d[] as $r ({}; reduce ("requests", "input", "write_5m", "write_1h", "write_unknown", "read", "output") as $k (.; .[$k] = (.[$k] // 0) + $r[$k]))) | cells + "  \($d[0].day)") else empty end)'
 
 _aib_usage_json() {   # <days> <path of one barrack or ""> <file with what could not be read>
-    local days="$1" scope="$2" since barracks unread from
-    from=$(( $(date +%s) - (days - 1) * 86400 ))
-    since="$(date -r "$from" +%Y-%m-%d 2>/dev/null || date -d "@$from" +%Y-%m-%d)"
-    barracks="$(jq -c '[.[] | {name: (.name // (.path | split("/") | last)), path}]' "$AIB_REGISTRY" 2>/dev/null)" || barracks='[]'
-    [ -n "$barracks" ] || barracks='[]'
+    local days="$1" here="$2" since barracks unread from name path
+    # Calendar days, not 24 hours: a day may have 23 or 25.
+    since="$(date -v-"$((days - 1))"d +%Y-%m-%d 2>/dev/null || date -d "$((days - 1)) days ago" +%Y-%m-%d)" || return 1
+    from=$(( $(date +%s) - days * 86400 ))
+    barracks="$(jq -r '.[] | "\(.name // (.path | split("/") | last))\t\(.path)"' "$AIB_REGISTRY" 2>/dev/null \
+        | while IFS=$'\t' read -r name path; do
+            jq -nc --arg n "$name" --arg p "$path" --arg r "$(cd "$path" 2>/dev/null && pwd -P || printf '%s' "$path")" '{name: $n, path: $p, real: $r}'
+        done | jq -sc .)" || barracks='[]'
     # A file last written before the period has nothing in it that belongs there.
     unread="$(awk -F'\t' -v from="$((from - 86400))" '$4 >= from { n[$1]++ } END { printf "{\"claude\":%d,\"codex\":%d}", n["claude"], n["codex"] }' "$3")"
-    _aib_usage_records | jq -nRc --argjson days "$days" --arg since "$since" --arg as_of "$(date '+%Y-%m-%dT%H:%M')" --argjson unread "$unread" \
-        --argjson registered "$barracks" --arg here "$scope" \
-        '($here | if . == "" then null else {name: split("/") | last, path: $here} end) as $barrack | ($barrack.path) as $scope
-         | (if $scope == null or any($registered[]; .path == $scope) then $registered else $registered + [$barrack] end) as $barracks
+    _aib_usage_records | jq -nRc --argjson days "$days" --arg since "$since" --arg until "$(date +%Y-%m-%d)" --arg as_of "$(date '+%Y-%m-%dT%H:%M')" --argjson unread "$unread" \
+        --argjson registered "$barracks" --arg here "$here" \
+        '(if $here == "" then null else (first($registered[] | select(.real == $here)) // {name: ($here | split("/") | last), path: $here, real: $here}) end) as $one
+         | ($registered + (if $one == null then [] else [$one] end) | unique) as $barracks
+         | ($one.real) as $scope | (if $one == null then null else {name: $one.name, path: $one.path} end) as $barrack
          | '"$(cat "$_AIB_USAGE_SCRIPTS/usage-report.jq")"
 }
 

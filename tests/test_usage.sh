@@ -6,7 +6,8 @@ set -uo pipefail
 AIB="$(cd "$(dirname "$0")/.." && pwd)/bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "PASS: $1"; }
-TMP="$(cd "$(mktemp -d)" && pwd -P)"; trap 'chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
+TMP="$(mktemp -d)" && [ -n "$TMP" ] && TMP="$(cd "$TMP" && pwd -P)" && [ -n "$TMP" ] || { echo "FAIL: mktemp"; exit 1; }
+trap 'chmod -R u+rwX "$TMP" 2>/dev/null; rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" CLAUDE_CONFIG_DIR="$TMP/claude" CODEX_HOME="$TMP/codex" AIB_REGISTRY="$TMP/barracks.json"
 export AIB_USAGE_DIR="$TMP/usage" AIB_DEFAULTS="$TMP/home/defaults.json" AIB_ARCHIVE_NO_WORKER=1 AIB_NO_PROMPT=1 AIB_REGISTER_FORCE=1 TZ=Asia/Seoul
 unset AIB_USAGE
@@ -15,7 +16,7 @@ mkdir -p "$HOME" "$CLAUDE_CONFIG_DIR/projects/p" "$CODEX_HOME/sessions/2026/12/1
 "$AIB" init "$TMP/b/inner" </dev/null >/dev/null 2>&1 || fail "init inner"
 P="$CLAUDE_CONFIG_DIR/projects/p"
 usage() { (cd "${B:-$TMP/b}" && "$AIB" usage --days 9999 --json "$@"); }
-mode() { stat -f %Lp "$1" 2>/dev/null || stat -c %a "$1"; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1"; }
 
 # claude <id> <time> <input> <write> <read> <output> [ttl: 1h|5m|none] [cwd] [model]
 claude() {
@@ -46,7 +47,7 @@ J="$(usage)" || fail "aib usage --json"
 jq -e '.schema == 1 and (.rows | length) == 2' <<<"$J" >/dev/null || fail "rows: $J"
 jq -e '.rows[] | select(.who == "main") | .client == "claude" and .model == "claude-opus-5-6" and .requests == 4 and .input == 25
        and .write_1h == 48000 and .write_5m == 0 and .write_unknown == 0 and .read == 23000 and .output == 170 and .no_usage == 0' <<<"$J" >/dev/null || fail "main totals: $J"
-jq -e '.rows[] | select(.who == "main") | .start_n == 1 and .start_tokens == 20010 and .idle_n == 1 and .idle_tokens == 21005
+jq -e '.rows[] | select(.who == "main") | .start_n == 1 and .start_tokens == 20010 and .start_fresh == 20010 and .idle_n == 1 and .idle_tokens == 21005
        and .gap_60m_n == 1 and .gap_60m_tokens == 21005 and .gap_5m_n == 0 and .compact_n == 1 and .compact_tokens == 5005
        and .warm_n == 1 and .warm_tokens == 20010 and .warm_read == 20000' <<<"$J" >/dev/null || fail "main reasons: $J"
 jq -e '.rows[] | select(.who == "sub") | .requests == 2 and .write_5m == 16500 and .output == 12 and .gap_5m_n == 1 and .idle_n == 1 and .idle_tokens == 8003' <<<"$J" >/dev/null || fail "a five-minute cache is cold after ten minutes: $J"
@@ -80,12 +81,15 @@ pass "numbers stay after the transcript is gone, and only what changed is read"
 cache() { usage | jq -c --arg m "$1" '[(.cache[] | select(.model == $m) | .state), (.notices[] | select(.model == $m) | .id)]'; }
 for n in $(seq 10 24); do claude "off$n" "10T01:$n:00" $((n * 3000)) 0 0 10 none "$TMP/b" claude-sonnet-5-6; done > "$P/22222222-1111-4111-8111-111111111111.jsonl"
 [ "$(cache claude-sonnet-5-6)" = '["off","cache_off"]' ] || fail "cache off: $(cache claude-sonnet-5-6)"
-for n in $(seq 10 24); do claude "ok$n" "10T02:$n:00" 5 1000 $((n * 1000 - 10000)) 10 5m "$TMP/b" claude-haiku-5-5; done > "$P/33333333-1111-4111-8111-111111111111.jsonl"
+for n in $(seq 10 24); do claude "ok$n" "10T02:$n:00" 5 1000 $((n * 1000)) 10 5m "$TMP/b" claude-haiku-5-5; done > "$P/33333333-1111-4111-8111-111111111111.jsonl"
 [ "$(cache claude-haiku-5-5)" = '["ok"]' ] || fail "cache ok: $(cache claude-haiku-5-5)"
 for n in $(seq 10 24); do claude "half$n" "10T03:$n:00" 20000 1000 20000 10 5m "$TMP/b" claude-fable-5-2; done > "$P/44444444-1111-4111-8111-111111111111.jsonl"
 [ "$(cache claude-fable-5-2)" = '["partial","cache_partial"]' ] || fail "cache partial: $(cache claude-fable-5-2)"
 for n in 10 11 12; do claude "few$n" "10T04:$n:00" 30000 0 0 10 none "$TMP/b" claude-few; done > "$P/55555555-1111-4111-8111-111111111111.jsonl"
 [ "$(cache claude-few)" = '["unknown"]' ] || fail "three requests are not enough to tell: $(cache claude-few)"
+# shorter than the smallest prefix a cache takes: nothing to judge
+for n in $(seq 10 34); do claude "small$n" "10T04:$n:00" 900 0 0 10 none "$TMP/b" claude-small; done > "$P/55555555-2222-4111-8111-111111111111.jsonl"
+[ "$(cache claude-small)" = '["unknown"]' ] || fail "short requests: $(cache claude-small)"
 pass "a cache that does not work is named; a working or unproven one is not"
 
 # --- 6. What the transcript does not say is not a zero ------------------------------------------
@@ -96,6 +100,40 @@ jq -e '.rows[] | select(.model == "gateway-model") | .requests == 7 and .no_usag
 jq -e '[.notices[] | select(.model == "gateway-model") | .id] | sort == ["ttl_unknown","usage_missing"]' <<<"$J" >/dev/null || fail "missing usage notice: $(jq -c .notices <<<"$J")"
 pass "requests without usage and writes of unknown lifetime are said to be so"
 
+# --- 6b. Records that are not as expected ---------------------------------------------------------
+row() { usage | jq -c --arg m "$1" "[.rows[] | select(.model == \$m)] | $2"; }
+{ claude odd1 10T07:00:00 5000 0 0 1 none "$TMP/b" odd; claude odd2 10T07:01:00 5000 0 0 1 none "$TMP/b" odd | jq -c '.message.usage.cache_creation = 0'
+  claude odd3 10T07:02:00 5000 0 0 1 none "$TMP/b" odd | jq -c '.message.usage.cache_creation = "x" | .cwd = 5'; echo '["assistant"]'; echo '{"type":"assistant","message":"x"}'
+  claude odd4 10T07:03:00 5000 0 0 1 none "$TMP/b" odd; } > "$P/66666666-2222-4111-8111-111111111111.jsonl"
+[ "$(row odd '.[0] | [.requests, .input]')" = '[4,20000]' ] || fail "one odd record lost the others: $(row odd .)"
+# a gateway may give the usage only with a later line of the message, or no message id
+{ claude late1 10T07:10:00 0 0 0 0 none "$TMP/b" late; claude late1 10T07:10:01 7000 100 0 9 none "$TMP/b" late
+  claude x 10T07:11:00 7000 0 0 1 none "$TMP/b" late | jq -c 'del(.message.id) | .requestId = "q1"'; claude x 10T07:11:00 7000 0 0 1 none "$TMP/b" late | jq -c 'del(.message.id) | .requestId = "q1"'
+  claude x 10T07:12:00 7000 0 0 1 none "$TMP/b" late | jq -c 'del(.message.id, .requestId)'; claude x 10T07:13:00 7000 0 0 1 none "$TMP/b" late | jq -c 'del(.message.id, .requestId)'; } > "$P/66666666-3333-4111-8111-111111111111.jsonl"
+[ "$(row late '.[0] | [.requests, .input, .write_unknown, .output, .no_usage]')" = '[4,28000,100,12,0]' ] || fail "usage in a later line: $(row late .)"
+{ claude sw1 10T07:20:00 5 45000 0 1 1h "$TMP/b" big; claude sw2 10T07:21:00 5 20000 0 1 1h "$TMP/b" little; claude sw3 10T07:20:30 5 100 20000 1 1h "$TMP/b" little; } > "$P/66666666-4444-4111-8111-111111111111.jsonl"
+[ "$(row little '.[0] | [.switch_n, .compact_n, .warm_n]')" = '[1,0,0]' ] || fail "another model with a smaller context, and a clock that went back: $(row little .)"
+claude st1 10T07:30:00 5 500 24500 1 1h "$TMP/b" shared > "$P/66666666-5555-4111-8111-111111111111.jsonl"
+[ "$(row shared '.[0] | [.start_tokens, .start_fresh]')" = '[25005,505]' ] || fail "a start that found its prefix in the cache: $(row shared .)"
+{ claude un1 10T07:40:00 6000 0 0 1 none "$TMP/b" undated | jq -c 'del(.timestamp)'; claude un2 10T07:40:00 6000 0 0 1 none "$TMP/b" undated | jq -c '.timestamp = "2199-01-01T00:00:00Z"'; } > "$P/66666666-6666-4111-8111-111111111111.jsonl"
+usage | jq -e '.undated == 2 and ([.rows[] | select(.model == "undated")] == []) and ([.notices[].id] | index("undated")) != null' >/dev/null || fail "requests without a usable date: $(usage | jq -c '[.undated, .notices]')"
+pass "odd records do not cost the others, and nothing is put into a wrong period"
+
+# --- 6c. Files that are not as expected -------------------------------------------------------------
+claude bs 10T08:00:00 50 0 0 1 none "$TMP/b" backslash > "$P/back\\slash.jsonl"
+usage >/dev/null; [ "$(usage | jq .unread.claude)" = 0 ] && [ "$(row backslash '.[0].requests')" = 1 ] || fail "a name with a backslash is never done: $(usage | jq -c .unread)"
+W="$P/99999999-1111-4111-8111-111111111111.jsonl"; at() { perl -MTime::HiRes=utime -e 'utime $ARGV[0], $ARGV[0], $ARGV[1]' "$1" "$W"; }
+claude same 10T08:01:00 10 0 0 1 none "$TMP/b" same > "$W"; at 1765000000.25; usage >/dev/null
+claude same 10T08:01:00 99 0 0 1 none "$TMP/b" same > "$W"; at 1765000000.75
+[ "$(row same '.[0].input')" = 99 ] || fail "a change within the same second was missed"
+if [ "$(id -u)" != 0 ]; then
+    mkdir "$CLAUDE_CONFIG_DIR/projects/closed"; chmod 000 "$CLAUDE_CONFIG_DIR/projects/closed"
+    [ "$(usage | jq .unread.claude)" = 1 ] || fail "a folder that cannot be opened looked empty"
+    rmdir "$CLAUDE_CONFIG_DIR/projects/closed"
+fi
+[ "$(cd "$TMP/b" && "$AIB" usage --days 300 --json | jq -r .period.since)" = "$(perl -MPOSIX -e '@t = localtime; print strftime("%Y-%m-%d", 0, 0, 12, $t[3] - 299, $t[4], $t[5])')" ] || fail "--days counts calendar days"
+pass "file names, changes within a second and closed folders"
+
 # --- 7. Which barrack ---------------------------------------------------------------------------
 claude in1 11T01:00:00 1 10 0 1 1h "$TMP/b/inner/src" > "$P/77777777-1111-4111-8111-111111111111.jsonl"
 claude out1 11T01:00:00 1 10 0 1 1h "$TMP/b-other" > "$P/88888888-1111-4111-8111-111111111111.jsonl"
@@ -105,6 +143,13 @@ all="$(B="$TMP" usage --all)" || fail "--all works outside a barrack"
 jq -e --arg b "$TMP/b" --arg i "$TMP/b/inner" '.barrack == null and ([.barracks[].path] | unique | sort) == ([null, $b, $i] | sort)
     and ([.barracks[] | select(.path == null) | .requests] | add) == 1' <<<"$all" >/dev/null || fail "--all: $(jq -c .barracks <<<"$all")"
 ( cd "$TMP" && "$AIB" usage --json >/dev/null 2>&1 ) && fail "outside a barrack"
+mkdir "$TMP/real"; ln -s "$TMP/real" "$TMP/link"; (cd "$TMP/link" && "$AIB" init . </dev/null >/dev/null 2>&1)
+jq --arg l "$TMP/link" --arg r "$TMP/real" 'map(if .path == $r then .path = $l else . end)' "$AIB_REGISTRY" > "$TMP/reg" && mv "$TMP/reg" "$AIB_REGISTRY"
+{ claude ln1 11T02:00:00 1 10 0 1 1h "$TMP/real"; } > "$P/77777777-2222-4111-8111-111111111111.jsonl"; claude ln2 11T02:00:00 1 10 0 1 1h "$TMP/link" > "$P/77777777-3333-4111-8111-111111111111.jsonl"
+for d in link real; do [ "$(B="$TMP/$d" usage | jq '[.rows[].requests] | add')" = 2 ] || fail "a barrack registered through a link, from $d"; done
+cp "$AIB_REGISTRY" "$TMP/reg1"; jq --arg r "$TMP/real" '. + [(.[0] | .name = "twice" | .path = $r)]' "$TMP/reg1" > "$AIB_REGISTRY"
+for d in link real; do [ "$(B="$TMP/$d" usage | jq '[.rows[].requests] | add')" = 2 ] || fail "a barrack registered by its link and its real path, from $d"; done
+cp "$TMP/reg1" "$AIB_REGISTRY"
 pass "the nearest barrack counts a folder; --all shows each one and the rest"
 
 # --- 8. Codex: per call, repeats once, cached input apart, compressed files said when unread -----
@@ -129,19 +174,40 @@ if command -v zstd >/dev/null 2>&1; then
 fi
 rm -f "$D/rollout-c.jsonl.zst"
 # Codex compresses old files: the numbers read before stay, once
-printf 'not zstd' > "$D/rollout-a.jsonl.zst"; rm "$D/rollout-a.jsonl"
-PATH="$TMP/nozstd:$PATH" usage | jq -e '[.rows[] | select(.client == "codex" and .who == "main") | .requests] | add >= 2' >/dev/null || fail "numbers lost when codex compressed the file"
+cx() { jq -c '[.rows[] | select(.client == "codex")]'; }
+was="$(usage | cx)"; printf 'not zstd' > "$D/rollout-a.jsonl.zst"; rm "$D/rollout-a.jsonl"
+now="$(PATH="$TMP/nozstd:$PATH" usage)"; [ "$(cx <<<"$now")" = "$was" ] && [ "$(jq .unread.codex <<<"$now")" = 1 ] || fail "numbers lost when codex compressed the file"
 pass "Codex calls, its subagents, and what could not be read"
 
 # --- 9. Once a day at session start, without a word to the agent --------------------------------
-hook() { (cd "$TMP/b" && AIB_USAGE_SYNC=1 "$AIB" hook start claude </dev/null 2>/dev/null); }
+hook() { (cd "$TMP/b" && AIB_USAGE_SYNC=1 "${BIN:-$AIB}" hook start claude </dev/null 2>/dev/null); }
 shape() { sed -E 's/claude-[0-9]{8}-[0-9]{6}-[0-9a-f]+/ID/g'; }
-rm -rf "$AIB_USAGE_DIR"; off="$(AIB_USAGE=off hook | shape)"
+kept() { find "$AIB_USAGE_DIR" -name '*.json' 2>/dev/null | grep -c .; }
+# both starts from the same barrack: an earlier session, closed or not by then, would tell them apart
+cp -Rp "$TMP/b" "$TMP/b0"; again() { rm -rf "$TMP/b" && cp -Rp "$TMP/b0" "$TMP/b"; }
+rm -rf "$AIB_USAGE_DIR"
+off="$(AIB_USAGE=off hook)" && [ -n "$off" ] || fail "hook with AIB_USAGE=off"
 [ ! -e "$AIB_USAGE_DIR" ] || fail "AIB_USAGE=off still collected"
-on="$(hook | shape)"; [ -n "$(find "$AIB_USAGE_DIR" -name '*.json' 2>/dev/null)" ] || fail "session start did not collect"
-! grep -qi usage <<<"$on" || fail "the agent was told about usage"
-find "$AIB_USAGE_DIR" -name '*.json' -delete; hook >/dev/null
-[ -z "$(find "$AIB_USAGE_DIR" -name '*.json')" ] || fail "collected twice on one day"
+again; on="$(hook)" || fail "hook"; [ "$(kept)" -gt 0 ] || fail "session start did not collect"
+[ "$(shape <<<"$on")" = "$(shape <<<"$off")" ] || fail "the agent reads something else: $(diff <(shape <<<"$off") <(shape <<<"$on"))"
+find "$AIB_USAGE_DIR" -name '*.json' -delete; hook >/dev/null || fail "second hook of the day"
+[ "$(kept)" = 0 ] || fail "collected twice on one day"
+# the mark of the last run is a file of ours, or it is not touched and nothing waits for it
+echo precious > "$TMP/victim"; touch -t 202001010000 "$TMP/victim"; rm -f "$AIB_USAGE_DIR/.last"; ln -s "$TMP/victim" "$AIB_USAGE_DIR/.last"
+hook >/dev/null || fail "hook with a linked mark"; [ "$(cat "$TMP/victim")" = precious ] || fail "wrote through a link"
+rm -f "$AIB_USAGE_DIR/.last"; mkfifo "$AIB_USAGE_DIR/.last"; perl -e 'alarm 20; exec @ARGV' /bin/bash -c "cd '$TMP/b' && AIB_USAGE_SYNC=1 '$AIB' hook start claude </dev/null >/dev/null 2>&1" || fail "a pipe in place of the mark stops the start"
+# the start does not wait for the run behind it
+rm -rf "$AIB_USAGE_DIR"; mkdir "$TMP/slow"; printf '#!/bin/sh\necho $$ > "%s"\nexec sleep 30\n' "$TMP/slow.pid" > "$TMP/slow/nice"; chmod +x "$TMP/slow/nice"
+t=$SECONDS; o="$(cd "$TMP/b" && PATH="$TMP/slow:$PATH" "$AIB" hook start claude </dev/null 2>/dev/null)"; t=$((SECONDS - t))
+for n in 1 2 3 4 5 6 7 8 9 10; do [ -s "$TMP/slow.pid" ] && break; sleep 0.2; done; [ -s "$TMP/slow.pid" ] || fail "the background run did not start"; kill "$(cat "$TMP/slow.pid")" 2>/dev/null
+[ -n "$o" ] && [ "$t" -lt 20 ] || fail "session start waited ${t}s for the background run"
+# an update that brought only some of the files: no run without the switch or the reader, no broken start
+mkdir "$TMP/part"; cp -R "$(dirname "$AIB")/../bin" "$(dirname "$AIB")/../scripts" "$(dirname "$AIB")/../templates" "$TMP/part/"; rm -rf "$AIB_USAGE_DIR"
+mv "$TMP/part/scripts/usage-scan.sh" "$TMP/scan"; BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start without usage-scan.sh"
+[ ! -e "$AIB_USAGE_DIR/.last" ] || fail "a run that could not happen was marked as done"
+mv "$TMP/scan" "$TMP/part/scripts/usage-scan.sh"; sed '/usage: (if .usage/d' "$TMP/part/scripts/barrack-setup.sh" > "$TMP/setup"; cp "$TMP/setup" "$TMP/part/scripts/barrack-setup.sh"
+BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start with an older barrack-setup.sh"; [ "$(kept)" = 0 ] || fail "collected although the switch cannot be read"
+rm "$TMP/part/scripts/usage.sh"; BIN="$TMP/part/bin/aib" hook >/dev/null || fail "start without usage.sh"
 rm -rf "$AIB_USAGE_DIR"
 o="$(cd "$TMP/b" && echo '{"hook_event_name":"SessionStart","session_id":"n1"}' | AIB_USAGE_SYNC=1 "$AIB" hook native codex 2>/dev/null)"
 [ -n "$(find "$AIB_USAGE_DIR" -name '*.json' 2>/dev/null)" ] || fail "a Codex start did not collect"
