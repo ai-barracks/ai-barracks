@@ -2591,7 +2591,7 @@ cmd_hook_continue() {
 # shared daemon runs hooks with the environment of whichever session started it.
 # No quotes or backslashes: Codex gets it as one TOML string.
 _AIB_START_USAGE="Usage: aib start <claude|gemini|codex> [task] [--model M] [--effort E] [--skip-permissions] [--parallel]"
-_AIB_PARALLEL_TEXT="[AIB PARALLEL] 사용자가 이 세션에서 병렬 작업을 요청했다 (aib start --parallel) — 나눌 수 있는 조사·구현·검토는 따로 묻지 않고 최대한 서브에이전트로 동시에 진행한다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않는다. 세션 파일 기록은 본 에이전트가 모아서 한다. 실행 전 승인은 [AIB POLICY]를 그대로 따른다."
+_AIB_PARALLEL_TEXT="[AIB PARALLEL] 사용자가 이 세션에서 병렬 작업을 요청했다 (aib start --parallel). 깊게(deepen)를 요청했다면 제안 선택 전에는 위임하지 않고, 선택 후에는 고른 범위에만 이 지시를 적용한다. 각 단계에서 독립적인 조사·구현·검토는 다시 묻지 않고 서브에이전트에 나눠 동시에 맡긴다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않는다. 세션 파일 기록은 본 에이전트가 모아서 한다. 실행 전 승인은 [AIB POLICY]를 그대로 따른다."
 
 # _aib_codex_has_instructions: a config.toml Codex may read (the user's, or a project
 # one from this folder up to the repository root) sets developer_instructions, which the

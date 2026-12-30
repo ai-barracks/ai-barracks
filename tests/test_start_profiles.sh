@@ -63,6 +63,18 @@ for c in claude codex; do
 done
 echo 'PASS: --parallel → Claude --append-system-prompt, Codex developer_instructions; nothing without it'
 
+# CommandCenter sends the literal skill call as the first request. Check the
+# opt-in separately: the launch instruction must not be part of the task.
+for c in claude codex; do
+    if [ "$c" = claude ]; then task='/deepen API 검토'; else task='$deepen API 검토'; fi
+    start "$c" --parallel "$task" || fail "$c: deepen with --parallel"
+    [ "$(tail -1 "$PROFILE_ARGS")" = "$task" ] || fail "$c: changed the deepen request"
+    grep -q '\[AIB PARALLEL\].*deepen.*선택 전.*위임하지 않고.*선택 후.*고른 범위' "$PROFILE_ARGS" || fail "$c: no deepen selection boundary"
+    start "$c" "$task" || fail "$c: deepen without --parallel"
+    [ "$(cat "$PROFILE_ARGS")" = "$task" ] || fail "$c: deepen alone changed the launch"
+done
+echo 'PASS: --parallel carries the deepen choice boundary separately from the literal first request'
+
 # With the other options: plan mode stays, permission skipping stays.
 start claude --parallel --skip-permissions || fail "start claude --parallel --skip-permissions"
 grep -qx -- '--dangerously-skip-permissions' "$PROFILE_ARGS" && grep -q 'AIB PARALLEL' "$PROFILE_ARGS" || fail "claude: --parallel with --skip-permissions"

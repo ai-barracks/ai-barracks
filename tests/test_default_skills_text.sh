@@ -68,3 +68,8 @@ grep -q '역할극' "$D" && grep -q '미실시' "$D" || fail "deepen lacks the n
 grep -qF -- '- [HH:MM] deepen: <원래 요청 요지> → <다시 쓴 요청 요지> (채택|일부|원래대로)' "$D" || fail "deepen E5 log line"
 grep -qF -- '- [HH:MM] deepen 효과: <무엇이 달라졌나>' "$D" || fail "deepen E5 effect line"
 pass "deepen body"
+
+grep -q '선택 전.*위임하지 않는다' "$D" || fail "deepen may delegate before the user picks"
+grep -q '시작 지시.*\[AIB PARALLEL\].*인용문.*제외' "$D" || fail "deepen treats quoted parallel instructions as opt-in"
+grep -q '선택 직후.*고른 범위.*서브에이전트.*동시에.*다시 묻지 않는다' "$D" || fail "deepen lacks delegation after the pick"
+pass "deepen distinguishes the session's parallel request from the skill itself"
