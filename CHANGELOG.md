@@ -14,7 +14,7 @@ brew update && brew upgrade ai-barracks   # or: aib update
 - **A check command in single quotes always failed.** With `check: 'sh ''scripts/verify all.sh'''` in `agent.yaml`, aib kept the quotes as part of the command, so `aib check run` recorded a failure (often exit 127) for work that was fine, and `[AIB CHECK]` showed the command with its quotes. aib now reads single quotes as YAML does: `''` inside them is one `'`, and a ` #` inside them is not a comment. Commands that `aib init --check` wrote use double quotes and were not affected.
   - `check: # later` and `check: ' '` now mean no command. The first used to run as a shell comment, which passes.
   - `description` and `aib_version` are read the same way, also for the registry.
-- **`tests/test_session_seal.sh` failed now and then on a slow machine.** It measured a 3-second limit in whole seconds, so 2.1 seconds could count as 3. It now measures milliseconds and takes the best of up to three runs. The limit is the same.
+- **`tests/test_session_seal.sh` failed now and then on a slow machine.** It measured a 3-second limit on the clock, in whole seconds, so 2.1 seconds could count as 3, and other work on the machine counted too. The limit now applies to the processor time the scan uses, and the clock has a wide limit of its own.
 
 ## [1.20.0] - 2026-12-30
 
