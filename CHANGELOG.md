@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.22.0] - 2026-12-30
+## [1.22.0] - 2026-12-31
 
 aib now supports Claude Code and Codex CLI only. Gemini CLI support is gone.
 
