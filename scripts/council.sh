@@ -524,6 +524,11 @@ parse_provider_result() {
     rm -f "$parsed"
 }
 
+# These calls leave no transcript, so `aib usage` hears of them from here (1.21).
+count_call() {
+    /bin/bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/usage-call.sh" "$1" council "$2" "$3" "$([[ ! -f "$4" ]] || echo timeout)" 2>/dev/null || true
+}
+
 call_claude() {
     local prompt="$1"
     local outfile="$2"
@@ -554,6 +559,7 @@ call_claude() {
     local duration=$(( SECONDS - start_time ))
     echo "$duration" > "${outfile}.meta"
 
+    count_call claude "$CLAUDE_MODEL" "$raw_json" "$killed_marker"
     if [[ "$exit_code" -eq 0 && ! -f "$killed_marker" && -s "$raw_json" ]] && parse_provider_result claude "$raw_json" "$outfile"; then
         rm -f "$stderr_file" "$killed_marker"
         return 0
@@ -647,6 +653,7 @@ call_codex() {
     local duration=$(( SECONDS - start_time ))
     echo "$duration" > "${outfile}.meta"
 
+    count_call codex "$CODEX_MODEL" "$raw_json" "$killed_marker"
     if [[ "$exit_code" -eq 0 && ! -f "$killed_marker" && -s "$raw_json" ]] && parse_provider_result codex "$raw_json" "$outfile"; then
         rm -f "$stderr_file" "$killed_marker"
         return 0

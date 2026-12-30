@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+- **`aib usage --export <folder> [--daily]`** keeps a copy of the usage records in a folder of your choice, as one file per machine. `--daily` writes it again once a day from a session start, and `--export off` stops that. **`aib usage --import <file>`** brings the records back, for example on a new Mac. A record that is there already is replaced only by a longer one of the same conversation, so nothing counts twice. A record that is gone or damaged here stays in the copy. The file holds numbers, model names and folder paths, no text.
+- **`aib usage` counts `aib verify` and `aib council`**, which leave no transcript. They have rows of their own (`who` is `verify` or `council` in `--json`). A call that was stopped by its timeout before it said what it used is counted as one without usage. Not counted: Gemini in a council, and calls before this version.
+- **The `aib handoff` preview says how large the earlier Claude conversation is and how long it has been idle**, and whether its cache lifetime is over (`conversation` in `--json`). It helps to choose between opening it again and going on with the summary. The file for the next agent does not have it.
+
 ## [1.20.1] - 2026-12-30
 
 Fixes only.

@@ -300,7 +300,7 @@ _handoff_prune() {
 }
 
 cmd_handoff() {
-    local sid="" query="" given=0 limit=5 json=0 write=0 pid="" nopick=0 ids='[]' adds='[]' snap rc
+    local sid="" query="" given=0 limit=5 json=0 write=0 pid="" nopick=0 ids='[]' adds='[]' snap rc conv
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help) _handoff_usage; return 0 ;;
@@ -327,5 +327,9 @@ cmd_handoff() {
     _handoff_init_dir || return 1
     _handoff_save_snapshot "$snap" || return 1
     snap=$(_handoff_noted "$snap") || return 1
-    if [ "$json" = 1 ]; then jq -c 'del(.source_sha)' <<<"$snap"; else _handoff_print_preview "$snap"; fi
+    # For the person who chooses between the old conversation and a new one (1.21). Not in the
+    # snapshot, so not in the file the next agent reads.
+    conv=null; if declare -F _aib_usage_conversation >/dev/null; then conv="$(_aib_usage_conversation "$sid")" && [ -n "$conv" ] || conv=null; fi
+    if [ "$json" = 1 ]; then jq -c --argjson c "$conv" 'del(.source_sha) + (if $c == null then {} else {conversation: ($c | with_entries(select(.value != null)))} end)' <<<"$snap"
+    else _handoff_print_preview "$snap"; [ "$conv" = null ] || jq -r "$_AIB_USAGE_CONVERSATION_TEXT" <<<"$conv"; fi
 }
