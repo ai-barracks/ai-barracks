@@ -232,8 +232,10 @@ best=""
 for try in 1 2 3; do
     start_ms=$(now_ms)
     (cd "$BULK" && jq -n --arg id "thread-bulk-$try" '{hook_event_name:"SessionStart",session_id:$id}' \
-        | AIB_LIVE_PID="$HOLDER" "$AIB_BIN" hook native codex >/dev/null 2>&1) || true
-    elapsed=$(( $(now_ms) - start_ms ))
+        | AIB_LIVE_PID="$HOLDER" "$AIB_BIN" hook native codex >/dev/null 2>&1) || fail "native SessionStart failed (try $try)"
+    end_ms=$(now_ms)
+    [ -n "$start_ms" ] && [ -n "$end_ms" ] || fail "no clock for the timing (perl Time::HiRes)"
+    elapsed=$(( end_ms - start_ms ))
     if [ -z "$best" ] || [ "$elapsed" -lt "$best" ]; then best="$elapsed"; fi
     [ "$best" -ge 3000 ] || break
 done
