@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.19.1] - 2026-12-30
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # in each existing barrack
+```
+
+Sync refreshes the default skill and preserves locally edited copies. Start a new session for the new launch instructions. CommandCenter 2.12 and later already have the parallel checkbox; no app update is needed on those versions.
+
+### Changed
+- **`deepen` with `--parallel`** (including CommandCenter’s “병렬 에이전트” + “깊게”): Claude and Codex are asked to wait for the user's choice before delegating, then split independent work within the chosen scope without asking again about parallelism. Approval rules still apply. The client decides what it can run concurrently.
+- With the option on, the skill asks the main agent to check and combine results, then report what it delegated or why it worked alone. If Codex already has `developer_instructions`, aib still warns and skips the parallel instruction rather than replacing that setting.
+
 ## [1.19.0] - 2026-12-30
 
 aib shows where the tokens go on this machine, and whether the prompt cache works at all.
