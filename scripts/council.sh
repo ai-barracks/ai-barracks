@@ -1245,6 +1245,26 @@ $(collect_previous_opinions "$r")
     synthesis_prompt=$(build_synthesis_prompt "$all_rounds")
     local final_file="${SESSION_DIR}/final_synthesis.md"
 
+    # 이전 실행의 .partial은 이번 호출 실패나 Claude 실패 진단 이동에 덮어써진다. 호출 전에
+    # SESSION_DIR 아래 고유 폴더로 옮겨 보존하고, 하나라도 실패하면 옮긴 것을 되돌린 뒤 중단한다.
+    local prev_file prev_undo prev_keep="" prev_moved=()
+    for prev_file in "${final_file}.partial" "${SESSION_DIR}/final_synthesis.claude-failed.md.partial"; do
+        [[ -e "$prev_file" || -L "$prev_file" ]] || continue
+        if [[ -z "$prev_keep" ]] && ! prev_keep=$(mktemp -d "${SESSION_DIR}/final_synthesis.prev.XXXXXX"); then
+            log_error "이전 종합 .partial 보관 폴더 생성 실패 — 기존 기록을 그대로 두고 중단"
+            return 1
+        fi
+        if ! mv "$prev_file" "${prev_keep}/"; then
+            for prev_undo in ${prev_moved[@]+"${prev_moved[@]}"}; do
+                mv "${prev_keep}/${prev_undo##*/}" "$prev_undo" || true
+            done
+            rmdir "$prev_keep" 2>/dev/null || true
+            log_error "이전 종합 .partial 보관 실패 — 기존 기록을 그대로 두고 중단"
+            return 1
+        fi
+        prev_moved+=("$prev_file")
+    done
+
     if $USE_CLAUDE; then
         log_info "━━━ 최종 종합 ($(agent_label claude)) ━━━"
         if call_claude "$synthesis_prompt" "$final_file"; then
