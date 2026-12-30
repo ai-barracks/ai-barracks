@@ -973,7 +973,7 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 🩺 **템플릿 점검·새 배럭 세팅**(CC 2.9, aib 1.13+): 배럭 정보 패널의 "템플릿 점검"(`aib barracks audit`)이 옛 배럭이 쓰지 못하는 기능을 보여 주고 빈 곳마다 고치는 화면(Sync·SOUL·agent.yaml·교정 정책·Git)으로 보냄 — 사람이 정할 빈 곳은 에이전트에게 안을 받아 고른 것만 반영. 새 배럭은 폴더에서 찾은 확인 명령 후보와 Git 저장소로 시작하고, 만든 직후 Claude와 빈 곳을 채울 수 있음. Git 저장소가 아닌 배럭에는 "Git 저장소 만들기"
 - ✅ **확인 명령 실행**(CC 2.10, aib 1.14+): History 세션 머리에서 aib가 배럭의 확인 명령을 돌려 종료 코드로 판정(`aib check run`), aib가 적은 Check에는 칩에 "· aib", 에이전트가 다시 쓴 결과는 "자기 신고"로 구분
 - 🪜 **깊게 시작**(CC 2.11, aib 1.15+, 실험 E5): 할 일을 적으면(⌘K, New Agent 막대의 "깊게") 새 칸의 Claude·Codex가 기본 스킬 `deepen`으로 시작해, 손대기 전에 더 깊은 버전의 요청을 제안하고 고른 뒤 진행
-- **병렬 에이전트**(CC 2.12, aib 1.16+): New Agent 막대에서 켜면 ‘깊게’로 시작한 세션에도 `--parallel`이 전달됩니다. 기존 배럭은 aib 업데이트 후 `aib sync`로 기본 `deepen`을 갱신하세요. 직접 편집한 스킬은 덮어쓰지 않습니다.
+- **병렬 에이전트**(CC 2.12, aib 1.16+): New Agent 막대에서 켜면 ‘깊게’로 시작한 세션에도 `--parallel`이 전달됩니다. 선택 후 위임 지시는 aib 1.19.1부터입니다. 기존 배럭은 aib 업데이트 후 `aib sync`로 기본 `deepen`을 갱신하세요. 직접 편집한 스킬은 덮어쓰지 않습니다.
 
 **CC가 쓰는 aib 기능**: 에이전트는 `aib start <client>`로 띄우고(CC 2.2.1부터 사용자의 터미널과 같은 PATH로 — 앱이 터미널과 다른 claude를 쓰거나 못 찾던 문제 해결, claude·codex가 없으면 aib 1.6.2가 그 칸에서 설치를 물음), History의 Continue는 CC 2.3.0부터 `aib handoff --json`으로 근거를 보여 준 뒤 `--write`로 만든 인계 파일을 가리키는 프롬프트로 띄우며, 상태(작업 중·입력 대기·완료)는 hook이 쓰는 `sessions/.live/` sidecar로 봅니다. Codex 상태는 Codex hook이 설치되고(`aib init`/`aib sync`가 전역으로 설치, v1.6.2) Codex `/hooks`에서 한 번 신뢰된 뒤에 보입니다. 터미널을 X로 바로 닫으면 aib의 SessionEnd hook(Claude)·래퍼(Codex)가 세션 기록(SESSIONS.md·Status·Ended·봉인)은 닫지만, 에이전트가 하는 Growth Audit은 빠집니다 — 이때는 다음 세션 시작 때 `[AIB VIOLATION]`/"no Wiki Extractions" 안내로 사후 정리를 요청합니다.
 
