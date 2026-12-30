@@ -3,6 +3,7 @@
 # Claude Code and Codex keep on this machine. No model call, nothing leaves the machine.
 #
 #   aib usage [--days N] [--all] [--json]
+#   aib usage --export <folder> [--daily] | --export off | --import <file>
 #
 # Claude Code deletes transcripts after about 30 days. So every transcript gets one small record
 # in ~/.aib/usage (numbers, model names, the folder; no text), written when `aib usage` runs and
@@ -12,6 +13,8 @@
 AIB_USAGE_DIR="${AIB_USAGE_DIR:-$HOME/.aib/usage}"
 _AIB_USAGE_DAYS=14
 _AIB_USAGE_SCRIPTS="$(dirname "$TEMPLATE_DIR")/scripts"
+
+[ ! -r "$_AIB_USAGE_SCRIPTS/usage-more.sh" ] || source "$_AIB_USAGE_SCRIPTS/usage-more.sh"
 
 # Transcripts on disk: client, key, size, mtime (with fractions), path. A name with a tab or a
 # line break does not come out as five fields and is dropped. What find could not open is one
@@ -59,6 +62,14 @@ _aib_usage_collect() {
     printf '%s' "$pending" > "$2"
 }
 
+# The daily run itself: collect, then the copy outside this machine if there is one.
+_aib_usage_background() {
+    local to
+    _aib_usage_collect 2 /dev/null || return 1
+    declare -F _aib_usage_export_to >/dev/null || return 0
+    to="$(_aib_usage_export_to)"; [ -z "$to" ] || _aib_usage_export "$to" >/dev/null
+}
+
 # _aib_usage_daily: from the SessionStart hook. Says nothing and never fails the start.
 _aib_usage_daily() {
     local last="$AIB_USAGE_DIR/.last" today at="" tmp f detach=(nohup)
@@ -79,7 +90,7 @@ _aib_usage_daily() {
     tmp="$(umask 077; mkdir -p "$AIB_USAGE_DIR" 2>/dev/null && mktemp "$last.XXXXXX" 2>/dev/null)" || return 0
     echo "$today" 2>/dev/null > "$tmp" || true
     mv -f "$tmp" "$last" 2>/dev/null || { rm -f "$tmp"; return 0; }
-    if [ "${AIB_USAGE_SYNC:-}" = 1 ]; then _aib_usage_collect 2 /dev/null >/dev/null 2>&1 || true; return 0; fi
+    if [ "${AIB_USAGE_SYNC:-}" = 1 ]; then _aib_usage_background >/dev/null 2>&1 || true; return 0; fi
     # In a session of its own, as the transcript archive does: a closed pane must not kill it.
     # The whole subshell lets go of stdout: bash 3.2 keeps one waiting for the run, and the hook's
     # reader would wait with it.
@@ -92,7 +103,7 @@ _AIB_USAGE_TEXT_JQ='
     def pad($n): tostring | (" " * ([$n - length, 0] | max) // "") + .;
     def pct: . * 1000 | round / 10 | "\(.)%";
     def writes: .write_5m + .write_1h + .write_unknown;
-    def who: (if .client == "claude" then "Claude" else "Codex" end) + (if .who == "sub" then " 하위" else " 메인" end);
+    def who: (if .client == "claude" then "Claude" else "Codex" end) + ({sub: " 하위", verify: " 교차 확인", council: " council"}[.who] // " 메인");
     def cells: (.requests | pad(8)) + (.input | h | pad(10)) + (writes | h | pad(11)) + (.read | h | pad(11)) + (.output | h | pad(10));
     def head: "    요청   새 입력  캐시 쓰기  캐시 읽기      출력";
     {"1h": "수명 1시간", "5m": "수명 5분", mixed: "수명 5분과 1시간 섞임", unknown: "수명이 기록에 없음"} as $ttl
@@ -139,8 +150,25 @@ _aib_usage_json() {   # <days> <path of one barrack or ""> <file with what could
          | '"$(cat "$_AIB_USAGE_SCRIPTS/usage-report.jq")"
 }
 
+# _aib_usage_copy <folder|off|""> <file|""> <daily>: --export and --import.
+_aib_usage_copy() {
+    local to="$1" from="$2" file
+    declare -F _aib_usage_export >/dev/null || { log_err "aib usage: usage-more.sh is missing (reinstall aib)"; return 1; }
+    if [ -n "$from" ]; then
+        [ -f "$from" ] && [ -r "$from" ] || { log_err "No such file: $from"; return 1; }
+        _aib_usage_import "$from" || { log_err "aib usage: could not write the records"; return 1; }
+    fi
+    [ -n "$to" ] || return 0
+    if [ "$to" = off ]; then rm -f "$AIB_USAGE_DIR/.export" || return 1; echo "자동 내보내기를 껐습니다. 이미 내보낸 파일은 그대로 있습니다."; return 0; fi
+    to="$(CDPATH='' cd -- "$to" 2>/dev/null && pwd)" || { log_err "No such folder: $1"; return 1; }
+    _aib_usage_collect 4 /dev/null && file="$(_aib_usage_export "$to")" || { log_err "aib usage: could not write into $to"; return 1; }
+    echo "내보냄: $file"
+    echo "숫자와 모델 이름, 작업 폴더 경로가 들어 있습니다. 대화 내용은 없습니다."
+    if $3; then (umask 077; rm -f "$AIB_USAGE_DIR/.export"; printf '%s\n' "$to" > "$AIB_USAGE_DIR/.export") || return 1; echo "하루 한 번, 세션을 시작할 때 다시 내보냅니다."; fi
+}
+
 cmd_usage() {
-    local days="$_AIB_USAGE_DAYS" json=false all=false scope="" left out rc=0
+    local days="$_AIB_USAGE_DAYS" json=false all=false scope="" left out out_to rc=0 export="" import="" daily=false
     while [ $# -gt 0 ]; do
         case "$1" in
             -h|--help)
@@ -149,16 +177,23 @@ cmd_usage() {
                 echo "  --days N  오늘까지 N일 (기본 $_AIB_USAGE_DAYS)"
                 echo "  --all     이 기기의 모든 배럭과 배럭 밖 폴더"
                 echo "  이 기기에 남은 대화 기록에서 숫자만 모아 $AIB_USAGE_DIR 에 둡니다. 원본이 지워져도 남습니다."
+                echo "  --export <폴더> [--daily]  모은 기록을 그 폴더에 파일 하나로 (--daily: 하루 한 번 자동, 끄기: --export off)"
+                echo "  --import <파일>  내보낸 기록 가져오기. 이미 있는 것은 건너뜁니다"
                 echo "  세션을 시작할 때 하루 한 번 뒤에서 모읍니다. 끄기: aib defaults set usage off"
                 return 0 ;;
             --days) [[ "${2:-}" =~ ^[1-9][0-9]{0,3}$ ]] || { log_err "--days needs a number of days (1-9999)"; return 1; }; days="$2"; shift ;;
             --json) json=true ;;
             --all)  all=true ;;
-            --collect) _aib_usage_collect 2 /dev/null; return ;;   # the daily run
+            --export) [ -n "${2:-}" ] || { log_err "--export needs a folder, or off"; return 1; }; export="$2"; shift ;;
+            --import) [ -n "${2:-}" ] || { log_err "--import needs a file"; return 1; }; import="$2"; shift ;;
+            --daily) daily=true ;;
+            --collect) _aib_usage_background; return ;;   # the daily run
             *)      log_err "Unknown option: $1 (aib usage --help)"; return 1 ;;
         esac
         shift
     done
+    if $daily && [ -z "$export" ]; then log_err "--daily goes with --export <folder>"; return 1; fi
+    if [ -n "$export$import" ]; then _aib_usage_copy "$export" "$import" "$daily"; return; fi
     if ! $all; then
         _aib_is_barrack . || { log_err "Not a barrack (no agent.yaml here): run inside a barrack, or: aib usage --all"; return 1; }
         scope="$(pwd -P)"
@@ -167,5 +202,7 @@ cmd_usage() {
     _aib_usage_collect 4 "$left" && out="$(_aib_usage_json "$days" "$scope" "$left")" && [ -n "$out" ] || rc=1
     rm -f "$left"
     [ "$rc" = 0 ] || { log_err "aib usage: could not read the records"; return 1; }
+    if declare -F _aib_usage_export_to >/dev/null && out_to="$(_aib_usage_export_to)" && [ -n "$out_to" ] && [ ! -d "$out_to" ]; then
+        log_warn "내보낼 폴더가 없습니다: $out_to (끄기: aib usage --export off)" >&2; fi
     if $json; then printf '%s\n' "$out"; else jq -r "$_AIB_USAGE_TEXT_JQ" <<<"$out"; fi
 }

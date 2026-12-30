@@ -81,6 +81,7 @@ _verify_run() {
             --disable image_generation --disable memories -c 'web_search="disabled"' --sandbox read-only \
             -c 'approval_policy="never"' -C "$scratch" --skip-git-repo-check --ephemeral "$prompt" ) > "$raw" 2>"$scratch/err" </dev/null || rc=$?
     fi
+    /bin/bash "$(dirname "$TEMPLATE_DIR")/scripts/usage-call.sh" "$by" verify "$model" "$raw" "$([ "$rc" -ne 142 ] || echo timeout)" 2>/dev/null || true
     if [ "$rc" -ne 0 ] || ! jq -res --arg provider "$by" -f "$(dirname "$TEMPLATE_DIR")/scripts/council-result.jq" "$raw" 2>/dev/null \
             | jq -r '.text'; then
         log_err "verify: $(client_name "$by") did not answer (exit ${rc}$( [ -s "$scratch/err" ] && printf ': %s' "$(head -c 200 "$scratch/err" | head -1)"))"
