@@ -17,7 +17,7 @@ _aib_usage_export() {
     if [ -e "$to/aib-usage-$id.jsonl" ]; then old="$to/aib-usage-$id.jsonl"; cat "$old" >/dev/null 2>&1 || return 1; fi
     tmp="$(mktemp "$to/.aib-usage.XXXXXX" 2>/dev/null)" || return 1
     if { _aib_usage_records; echo; cat "$old"; } | jq -nRc 'reduce (inputs | fromjson? | select(type == "object" and .schema == 1)) as $r ({};
-            "\($r.client)/\($r.key)" as $k | if .[$k] != null and (.[$k].size // 0) >= ($r.size // 0) then . else .[$k] = $r end) | .[]' > "$tmp" 2>/dev/null && mv -f "$tmp" "$to/aib-usage-$id.jsonl"; then
+            "\($r.client)/\($r.key)" as $k | if .[$k] != null and (.[$k].size | numbers // 0) >= ($r.size | numbers // 0) then . else .[$k] = $r end) | .[]' > "$tmp" 2>/dev/null && mv -f "$tmp" "$to/aib-usage-$id.jsonl"; then
         printf '%s\n' "$to/aib-usage-$id.jsonl"
     else rm -f "$tmp"; return 1; fi
 }

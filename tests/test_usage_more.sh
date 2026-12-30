@@ -89,6 +89,7 @@ cat "$TMP/longer.jsonl" "$E" > "$TMP/both.jsonl"; AIB_USAGE_DIR="$TMP/u5" "$AIB"
 [ "$(total "$TMP/u5")" = "$(total "$TMP/u2")" ] || fail "of two records in one file the shorter won"
 # The copy never loses: not to a shorter record here, not when it cannot be read.
 cp "$E" "$TMP/keep"; cp "$TMP/longer.jsonl" "$E"; "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1; jq -se 'any(.[]; .rows[0].requests == 30)' "$E" >/dev/null || fail "a longer record in the copy is replaced"
+cp "$TMP/keep" "$E.new"; jq -c '.size = "9" | .rows = []' "$E.new" > "$E"; rm "$E.new"; "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1; [ "$(jq -s 'map(.rows | length) | add' "$E")" -gt 0 ] || fail "a record whose size is no number wins"; cp "$TMP/longer.jsonl" "$E"
 chmod 000 "$E"; "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1 && fail "a copy that cannot be read is replaced"; chmod 600 "$E"; cmp -s "$E" "$TMP/longer.jsonl" || [ "$(jq -s length "$E")" = "$(jq -s length "$TMP/longer.jsonl")" ] || fail "the unreadable copy changed"; cp "$TMP/keep" "$E"
 [ "$(ls -A "$TMP/out dir" | wc -l | tr -d ' ')" = 1 ] || fail "left a temporary file"
 (cd "$TMP" && CDPATH="$TMP" "$AIB" usage --export "out dir" >/dev/null 2>&1) || fail "CDPATH"
