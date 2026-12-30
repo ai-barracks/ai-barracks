@@ -1253,7 +1253,10 @@ $(collect_previous_opinions "$r")
             log_warn "Claude 종합 실패 — Codex로 대체"
             # Codex가 같은 경로를 쓰므로 Claude 실패 진단(.stderr, .raw.json 등)을 따로 보존한다.
             local claude_failed="${SESSION_DIR}/final_synthesis.claude-failed.md" sfx
-            for sfx in "" .stderr .raw.json .partial .meta .tokens.json; do
+            # call_claude는 raw.json이 비어 있지 않을 때만 .partial을 만든다. 이전 시도의 .partial을
+            # Claude 것으로 오분류하지 않도록 .raw.json을 옮기기 전에 그 조건으로 판정한다.
+            for sfx in "" .stderr .partial .raw.json .meta .tokens.json; do
+                [[ "$sfx" != .partial || -s "${final_file}.raw.json" ]] || continue
                 [[ ! -e "${final_file}${sfx}" ]] || mv -f "${final_file}${sfx}" "${claude_failed}${sfx}"
             done
             if $USE_CODEX && call_codex "$synthesis_prompt" "$final_file"; then
