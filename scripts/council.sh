@@ -2,9 +2,8 @@
 #
 # council.sh v2 - LLM Council: 멀티라운드 디베이트 시스템
 #
-# 기본 2개 AI CLI(Claude Code, Codex CLI)를 병렬 실행하여
+# 2개 AI CLI(Claude Code, Codex CLI)를 병렬 실행하여
 # 멀티라운드 교차 리뷰 후 최종 합의안을 도출합니다.
-# Gemini CLI는 현재 기본 제외이며, 필요 시 --gemini로 명시 포함합니다.
 #
 # 사용법:
 #   council.sh [옵션] "토론 주제"
@@ -19,12 +18,9 @@
 #   --consensus N           합의도 임계값 0-100, 0=비활성 (기본: 85)
 #   --resume SESSION_ID     중단된 세션 재개
 #   --no-claude             Claude 제외
-#   --gemini                Gemini 포함 (기본 제외)
-#   --no-gemini             Gemini 제외 (기본값)
 #   --no-codex              Codex 제외
 #   --timeout SECONDS       전체 CLI 타임아웃 (기본: 300)
 #   --timeout-claude N      Claude 전용 타임아웃
-#   --timeout-gemini N      Gemini 전용 타임아웃
 #   --timeout-codex N       Codex 전용 타임아웃
 #   --grace SECONDS         선착 에이전트 이후 유예 시간 (기본: 90, 0=비활성)
 #   --clean                 세션 디렉토리 전체 삭제
@@ -43,14 +39,14 @@ JSON_OUTPUT=false
 CONSENSUS_THRESHOLD=85
 RESUME_SESSION=""
 USE_CLAUDE="${AIB_COUNCIL_USE_CLAUDE:-true}"
-USE_GEMINI="${AIB_COUNCIL_USE_GEMINI:-false}"
 USE_CODEX="${AIB_COUNCIL_USE_CODEX:-true}"
 TIMEOUT=300
 TIMEOUT_CLAUDE=""
-TIMEOUT_GEMINI=""
 TIMEOUT_CODEX=""
 GRACE_PERIOD=0
 DISABLED_AGENTS=()
+# Codex 전문가 식별자. 구 gemini 키가 남은 세션을 재개하면 당시 이름(C)을 유지한다.
+CODEX_EXPERT="B"
 
 # Claude Code 내부 실행 감지.
 # 기본은 Claude CLI를 별도 `claude -p` 프로세스로 참여시킨다.
@@ -68,7 +64,6 @@ fi
 # 모델 설정
 CLAUDE_MODEL="${AIB_COUNCIL_CLAUDE_MODEL:-runtime-default}"
 CLAUDE_EFFORT="${AIB_COUNCIL_CLAUDE_EFFORT:-runtime-default}"
-GEMINI_MODEL="${AIB_COUNCIL_GEMINI_MODEL:-gemini-3.1-pro-preview}"
 CODEX_MODEL="${AIB_COUNCIL_CODEX_MODEL:-runtime-default}"
 CODEX_EFFORT="${AIB_COUNCIL_CODEX_EFFORT:-runtime-default}"
 
@@ -94,13 +89,11 @@ log_warn()  { echo -e "${YELLOW}[Council]${NC} $*" >&2; }
 log_error() { echo -e "${RED}[Council]${NC} $*" >&2; }
 
 label_claude() { echo -e "${PURPLE}[Claude/${CLAUDE_MODEL}/${CLAUDE_EFFORT}]${NC}"; }
-label_gemini() { echo -e "${CYAN}[Gemini/${GEMINI_MODEL}]${NC}"; }
 label_codex()  { echo -e "${GREEN}[Codex/${CODEX_MODEL}/${CODEX_EFFORT}]${NC}"; }
 
 agent_label() {
     case "$1" in
         claude) echo "Claude/${CLAUDE_MODEL}/${CLAUDE_EFFORT}" ;;
-        gemini) echo "Gemini/${GEMINI_MODEL}" ;;
         codex)  echo "Codex/${CODEX_MODEL}/${CODEX_EFFORT}" ;;
     esac
 }
@@ -108,7 +101,6 @@ agent_label() {
 agent_timeout() {
     case "$1" in
         claude) echo "${TIMEOUT_CLAUDE:-$TIMEOUT}" ;;
-        gemini) echo "${TIMEOUT_GEMINI:-$TIMEOUT}" ;;
         codex)  echo "${TIMEOUT_CODEX:-$TIMEOUT}" ;;
     esac
 }
@@ -170,20 +162,6 @@ start_watchdog() {
 # No credential scraping or undocumented quota endpoint. Use the provider UI.
 get_claude_quota() { return 1; }
 
-extract_gemini_tokens() {
-    local raw_json="$1"
-    local token_file="$2"
-    [[ ! -s "$raw_json" ]] && { echo '{}' > "$token_file"; return; }
-
-    jq '{
-        input: (.stats.models | to_entries[0].value.tokens.input // 0),
-        output: (.stats.models | to_entries[0].value.tokens.candidates // 0),
-        cached: (.stats.models | to_entries[0].value.tokens.cached // 0),
-        thoughts: (.stats.models | to_entries[0].value.tokens.thoughts // 0),
-        total: (.stats.models | to_entries[0].value.tokens.total // 0)
-    }' "$raw_json" > "$token_file" 2>/dev/null || echo '{}' > "$token_file"
-}
-
 # Ephemeral calls have no persisted rollout. Never borrow another session's usage.
 extract_codex_tokens() {
     printf '%s\n' '{"available":false,"reason":"structured usage not captured"}' > "$2"
@@ -193,8 +171,8 @@ print_token_summary() {
     local round=$1
     local has_tokens=false
 
-    # Gemini / Codex: 라운드 사용량
-    for agent in claude gemini codex; do
+    # Claude / Codex: 라운드 사용량
+    for agent in claude codex; do
         local token_file="${SESSION_DIR}/r${round}_${agent}.md.tokens.json"
         [[ ! -s "$token_file" ]] && continue
         local total
@@ -234,7 +212,7 @@ LLM Council v2 - 멀티라운드 디베이트 시스템
 모드:
   debate (기본)    자유 토론 + 교차 리뷰 (창의적 발상 + 체계적 검토)
   adversarial      매 라운드 1명이 반대론자: 반증할 원자료·검사·다른 가설
-  pipeline         역할 고정 순차 실행 (Claude 설계안 작성 → Codex 리뷰, --gemini 시 Gemini 계획)
+  pipeline         역할 고정 순차 실행 (Claude 계획·설계안 작성 → Codex 리뷰)
 
 옵션:
   -r, --rounds N          토론 라운드 수 (기본: 2)
@@ -245,12 +223,9 @@ LLM Council v2 - 멀티라운드 디베이트 시스템
   --consensus N           합의도 임계값 (기본: 85, 0=비활성)
   --resume SESSION_ID     중단된 세션 재개
   --no-claude             Claude 제외
-  --gemini                Gemini 포함 (기본 제외)
-  --no-gemini             Gemini 제외 (기본값)
   --no-codex              Codex 제외
   --timeout SECONDS       전체 CLI 타임아웃 (기본: 300)
   --timeout-claude N      Claude 전용 타임아웃
-  --timeout-gemini N      Gemini 전용 타임아웃
   --timeout-codex N       Codex 전용 타임아웃
   --grace SECONDS         선착 에이전트 이후 유예 시간 (기본: 90, 0=비활성)
   --clean                 세션 디렉토리 전체 삭제
@@ -280,12 +255,9 @@ while [[ $# -gt 0 ]]; do
         --consensus)         CONSENSUS_THRESHOLD="$2"; shift 2 ;;
         --resume)            RESUME_SESSION="$2"; shift 2 ;;
         --no-claude)         USE_CLAUDE=false; shift ;;
-        --gemini)            USE_GEMINI=true; shift ;;
-        --no-gemini)         USE_GEMINI=false; shift ;;
         --no-codex)          USE_CODEX=false; shift ;;
         --timeout)           TIMEOUT="$2"; shift 2 ;;
         --timeout-claude)    TIMEOUT_CLAUDE="$2"; shift 2 ;;
-        --timeout-gemini)    TIMEOUT_GEMINI="$2"; shift 2 ;;
         --timeout-codex)     TIMEOUT_CODEX="$2"; shift 2 ;;
         --grace)             GRACE_PERIOD="$2"; shift 2 ;;
         --clean)
@@ -337,13 +309,32 @@ resume_session() {
         exit 4
     fi
 
+    # 지원하지 않는 참가자(예: 구 gemini)가 활성으로 남은 세션은 어떤 쓰기보다 먼저 거부한다.
+    # 비활성(enabled false) 과거 키는 기록 보존을 위해 허용한다.
+    local unsupported
+    if ! unsupported=$(jq -r '[(.config.agents // {}) | to_entries[]
+            | select(.key != "claude" and .key != "codex")
+            | select((.value | type) == "object" and (.value.enabled == true or .value.enabled == "true"))
+            | .key] | join(", ")' "${SESSION_DIR}/manifest.json"); then
+        log_error "세션 매니페스트를 해석할 수 없습니다: ${SESSION_DIR}/manifest.json"
+        exit 4
+    fi
+    if [[ -n "$unsupported" ]]; then
+        log_error "지원하지 않는 활성 참가자가 있어 재개할 수 없습니다: ${unsupported} (지원: claude, codex)"
+        log_error "새 Council 세션을 시작하세요 (--resume 없이 다시 실행)."
+        exit 4
+    fi
+
     PROMPT=$(jq -r '.prompt' "${SESSION_DIR}/manifest.json")
     ROUNDS=$(jq -r '.config.rounds' "${SESSION_DIR}/manifest.json")
     MODE=$(jq -r '.mode' "${SESSION_DIR}/manifest.json")
     TIMEOUT=$(jq -r '.config.timeout' "${SESSION_DIR}/manifest.json")
     USE_CLAUDE=$(jq -r '.config.agents.claude.enabled' "${SESSION_DIR}/manifest.json")
-    USE_GEMINI=$(jq -r '.config.agents.gemini.enabled' "${SESSION_DIR}/manifest.json")
     USE_CODEX=$(jq -r '.config.agents.codex.enabled' "${SESSION_DIR}/manifest.json")
+    # 구 세션은 Gemini가 B, Codex가 C였다: 이전 라운드와 같은 이름으로 이어 간다.
+    if [[ "$(jq -r '(.config.agents // {}) | has("gemini")' "${SESSION_DIR}/manifest.json")" == true ]]; then
+        CODEX_EXPERT="C"
+    fi
 
     local completed_round
     completed_round=$(jq -r '.current_round' "${SESSION_DIR}/manifest.json")
@@ -371,7 +362,6 @@ fi
 # 활성 에이전트 수 확인
 ACTIVE_COUNT=0
 $USE_CLAUDE && ((ACTIVE_COUNT++)) || true
-$USE_GEMINI && ((ACTIVE_COUNT++)) || true
 $USE_CODEX  && ((ACTIVE_COUNT++)) || true
 
 if [[ "$MODE" == "pipeline" ]]; then
@@ -408,11 +398,9 @@ init_manifest() {
         --argjson consensus "$CONSENSUS_THRESHOLD" \
         --arg started "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
         --argjson use_claude "$( $USE_CLAUDE && echo true || echo false )" \
-        --argjson use_gemini "$( $USE_GEMINI && echo true || echo false )" \
         --argjson use_codex "$( $USE_CODEX && echo true || echo false )" \
         --arg claude_model "$CLAUDE_MODEL" \
         --arg claude_effort "$CLAUDE_EFFORT" \
-        --arg gemini_model "$GEMINI_MODEL" \
         --arg codex_model "$CODEX_MODEL" \
         --arg codex_effort "$CODEX_EFFORT" \
         '{
@@ -426,7 +414,6 @@ init_manifest() {
                 consensus_threshold: $consensus,
                 agents: {
                     claude: { enabled: $use_claude, model: $claude_model, effort: $claude_effort },
-                    gemini: { enabled: $use_gemini, model: $gemini_model },
                     codex:  { enabled: $use_codex, model: $codex_model, effort: $codex_effort }
                 }
             },
@@ -574,54 +561,6 @@ call_claude() {
         fi
         [[ ! -s "$raw_json" ]] || cp "$raw_json" "${outfile}.partial"
         echo "[오류: Claude 호출 실패 (${error_detail})]" > "$outfile"
-        rm -f "$killed_marker"
-        return 1
-    fi
-}
-
-call_gemini() {
-    local prompt="$1"
-    local outfile="$2"
-    local tout
-    tout=$(agent_timeout gemini)
-    local start_time=$SECONDS
-    local stderr_file="${outfile}.stderr"
-    local killed_marker="${outfile}.killed"
-    rm -f "$killed_marker"
-
-    # JSON 출력으로 받아서 본문/토큰 분리
-    local raw_json="${outfile}.raw.json"
-    gemini -p "$prompt" -m "$GEMINI_MODEL" -o json > "$raw_json" 2>"$stderr_file" < /dev/null &
-    local cmd_pid=$!
-    start_watchdog "$cmd_pid" "$tout" "$killed_marker"
-    local watchdog_pid=$WATCHDOG_PID
-
-    local exit_code=0
-    wait "$cmd_pid" 2>/dev/null || exit_code=$?
-    kill "$watchdog_pid" 2>/dev/null; wait "$watchdog_pid" 2>/dev/null || true
-
-    local duration=$(( SECONDS - start_time ))
-    echo "$duration" > "${outfile}.meta"
-
-    if [[ "$exit_code" -eq 0 && ! -f "$killed_marker" && -s "$raw_json" ]]; then
-        # 본문 추출 (JSON → 텍스트)
-        jq -r '.response // .candidates[0].content // .' "$raw_json" > "$outfile" 2>/dev/null \
-            || cp "$raw_json" "$outfile"
-        # 토큰 추출
-        extract_gemini_tokens "$raw_json" "${outfile}.tokens.json"
-        rm -f "$stderr_file" "$killed_marker"
-        return 0
-    else
-        local error_detail
-        if [[ -f "$killed_marker" ]]; then
-            error_detail="timeout=${tout}s"
-        elif [[ -s "$stderr_file" ]]; then
-            error_detail=$(head -1 "$stderr_file")
-        else
-            error_detail="exit=${exit_code}, ${duration}s"
-        fi
-        echo "[오류: Gemini 호출 실패 (${error_detail})]" > "$outfile"
-        echo '{}' > "${outfile}.tokens.json"
         rm -f "$killed_marker"
         return 1
     fi
@@ -833,9 +772,8 @@ build_synthesis_prompt() {
     local all_rounds="$1"
     local agent_count=$ACTIVE_COUNT
     local agent_names=""
-    $USE_CLAUDE && agent_names+="$(agent_label claude), "
-    $USE_GEMINI && agent_names+="Gemini/${GEMINI_MODEL}, "
-    $USE_CODEX && agent_names+="$(agent_label codex), "
+    $USE_CLAUDE && agent_names+="전문가 A — $(agent_label claude), "
+    $USE_CODEX && agent_names+="전문가 ${CODEX_EXPERT} — $(agent_label codex), "
     agent_names="${agent_names%, }"
 
     cat <<EOF
@@ -868,15 +806,9 @@ collect_previous_opinions() {
 $(cat "${SESSION_DIR}/r${round}_claude.md")
 "
     fi
-    if $USE_GEMINI && [[ -f "${SESSION_DIR}/r${round}_gemini.md" ]] && validate_response "${SESSION_DIR}/r${round}_gemini.md"; then
-        opinions+="
-### 전문가 B — Gemini/${GEMINI_MODEL}
-$(cat "${SESSION_DIR}/r${round}_gemini.md")
-"
-    fi
     if $USE_CODEX && [[ -f "${SESSION_DIR}/r${round}_codex.md" ]] && validate_response "${SESSION_DIR}/r${round}_codex.md"; then
         opinions+="
-### 전문가 C — $(agent_label codex)
+### 전문가 ${CODEX_EXPERT} — $(agent_label codex)
 $(cat "${SESSION_DIR}/r${round}_codex.md")
 "
     fi
@@ -932,10 +864,8 @@ EOF
 
     local score_file="${SESSION_DIR}/r${round}_consensus.json"
 
-    # 가장 빠른 에이전트로 점수 평가
-    if $USE_GEMINI; then
-        call_gemini "$scoring_prompt" "$score_file" 2>/dev/null || true
-    elif $USE_CLAUDE; then
+    # Claude 우선, 없으면 Codex로 점수 평가
+    if $USE_CLAUDE; then
         call_claude "$scoring_prompt" "$score_file" 2>/dev/null || true
     elif $USE_CODEX; then
         call_codex "$scoring_prompt" "$score_file" 2>/dev/null || true
@@ -978,7 +908,7 @@ run_parallel_round() {
     fi
 
     # 에이전트별 프롬프트 생성 및 병렬 호출
-    for agent in claude gemini codex; do
+    for agent in claude codex; do
         local use_var="USE_$(echo "$agent" | tr '[:lower:]' '[:upper:]')"
         if ! ${!use_var}; then
             continue
@@ -1132,11 +1062,6 @@ print_round_results() {
         echo -e "$(label_claude)"
         cat "${SESSION_DIR}/r${round}_claude.md"
     fi
-    if $USE_GEMINI && [[ -f "${SESSION_DIR}/r${round}_gemini.md" ]]; then
-        echo ""
-        echo -e "$(label_gemini)"
-        cat "${SESSION_DIR}/r${round}_gemini.md"
-    fi
     if $USE_CODEX && [[ -f "${SESSION_DIR}/r${round}_codex.md" ]]; then
         echo ""
         echo -e "$(label_codex)"
@@ -1170,7 +1095,6 @@ run_debate_mode() {
         # 활성 에이전트 수 재확인 (disabled 제외) — debate 는 최소 2명 필요
         local active_now=0
         $USE_CLAUDE && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " claude " ]] && ((active_now++)) || true
-        $USE_GEMINI && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " gemini " ]] && ((active_now++)) || true
         $USE_CODEX  && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " codex " ]]  && ((active_now++)) || true
         if [[ $active_now -lt 2 ]]; then
             log_error "활성 에이전트가 부족합니다 (활성 ${active_now}/최소 2) — 다중 합의 불가, 토론 종료"
@@ -1199,12 +1123,6 @@ run_debate_mode() {
 run_adversarial_mode() {
     local start_round="${1:-1}"
 
-    # 활성 에이전트 목록
-    local agents=()
-    $USE_CLAUDE && agents+=("claude")
-    $USE_GEMINI && agents+=("gemini")
-    $USE_CODEX  && agents+=("codex")
-
     # Round 1: 자유 분석 (debate와 동일)
     if [[ $start_round -le 1 ]]; then
         log_info "━━━ 라운드 1/${ROUNDS}: 자유 분석 ━━━"
@@ -1217,9 +1135,8 @@ run_adversarial_mode() {
         # 활성 에이전트 수 재확인 (disabled 제외) — adversarial 도 최소 2명 필요
         local active_now=0
         local active_agents=()
-        $USE_CLAUDE && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " claude " ]] && ((active_now++)) && active_agents+=("claude") || true
-        $USE_GEMINI && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " gemini " ]] && ((active_now++)) && active_agents+=("gemini") || true
-        $USE_CODEX  && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " codex " ]]  && ((active_now++)) && active_agents+=("codex")  || true
+        $USE_CLAUDE && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " claude " ]] && ((++active_now)) && active_agents+=("claude") || true
+        $USE_CODEX  && [[ ! " ${DISABLED_AGENTS[*]:-} " =~ " codex " ]]  && ((++active_now)) && active_agents+=("codex")  || true
         if [[ $active_now -lt 2 ]]; then
             log_error "활성 에이전트가 부족합니다 (활성 ${active_now}/최소 2) — 다중 합의 불가, 토론 종료"
             finalize_manifest "insufficient_valid_agents"
@@ -1252,18 +1169,15 @@ run_pipeline_mode() {
 
     # 에이전트 할당: planner, implementer, reviewer
     local planner="" implementer="" reviewer=""
-    if $USE_GEMINI; then planner="gemini"
-    elif $USE_CLAUDE; then planner="claude"
+    if $USE_CLAUDE; then planner="claude"
     elif $USE_CODEX; then planner="codex"
     fi
 
     if $USE_CLAUDE; then implementer="claude"
     elif $USE_CODEX; then implementer="codex"
-    elif $USE_GEMINI; then implementer="gemini"
     fi
 
     if $USE_CODEX; then reviewer="codex"
-    elif $USE_GEMINI && [[ "$planner" != "gemini" ]]; then reviewer="gemini"
     elif $USE_CLAUDE && [[ "$implementer" != "claude" ]]; then reviewer="claude"
     else reviewer="$planner"  # fallback: same agent reviews
     fi
@@ -1312,6 +1226,7 @@ $(cat "${SESSION_DIR}/r${iter}_pipeline_implement.md")"
 
         $VERBOSE && print_round_results "$iter"
     done
+    return 0
 }
 
 # ── 종합 & 출력 ───────────────────────────────────────
@@ -1330,32 +1245,53 @@ $(collect_previous_opinions "$r")
     synthesis_prompt=$(build_synthesis_prompt "$all_rounds")
     local final_file="${SESSION_DIR}/final_synthesis.md"
 
+    # 이전 실행의 .partial은 이번 호출 실패나 Claude 실패 진단 이동에 덮어써진다. 호출 전에
+    # SESSION_DIR 아래 고유 폴더로 옮겨 보존하고, 하나라도 실패하면 옮긴 것을 되돌린 뒤 중단한다.
+    local prev_file prev_undo prev_keep="" prev_moved=()
+    for prev_file in "${final_file}.partial" "${SESSION_DIR}/final_synthesis.claude-failed.md.partial"; do
+        [[ -e "$prev_file" || -L "$prev_file" ]] || continue
+        if [[ -z "$prev_keep" ]] && ! prev_keep=$(mktemp -d "${SESSION_DIR}/final_synthesis.prev.XXXXXX"); then
+            log_error "이전 종합 .partial 보관 폴더 생성 실패 — 기존 기록을 그대로 두고 중단"
+            return 1
+        fi
+        if ! mv "$prev_file" "${prev_keep}/"; then
+            for prev_undo in ${prev_moved[@]+"${prev_moved[@]}"}; do
+                mv "${prev_keep}/${prev_undo##*/}" "$prev_undo" || true
+            done
+            rmdir "$prev_keep" 2>/dev/null || true
+            log_error "이전 종합 .partial 보관 실패 — 기존 기록을 그대로 두고 중단"
+            return 1
+        fi
+        prev_moved+=("$prev_file")
+    done
+
     if $USE_CLAUDE; then
         log_info "━━━ 최종 종합 ($(agent_label claude)) ━━━"
         if call_claude "$synthesis_prompt" "$final_file"; then
             log_ok "종합 완료"
         else
-            log_warn "Claude 종합 실패 — Gemini로 대체"
-            if $USE_GEMINI && call_gemini "$synthesis_prompt" "$final_file"; then
-                log_ok "종합 완료 (Gemini 대체)"
+            log_warn "Claude 종합 실패 — Codex로 대체"
+            # Codex가 같은 경로를 쓰므로 Claude 실패 진단(.stderr, .raw.json 등)을 따로 보존한다.
+            local claude_failed="${SESSION_DIR}/final_synthesis.claude-failed.md" sfx
+            # call_claude는 raw.json이 비어 있지 않을 때만 .partial을 만든다. 이전 시도의 .partial을
+            # Claude 것으로 오분류하지 않도록 .raw.json을 옮기기 전에 그 조건으로 판정한다.
+            for sfx in "" .stderr .partial .raw.json .meta .tokens.json; do
+                [[ "$sfx" != .partial || -s "${final_file}.raw.json" ]] || continue
+                [[ ! -e "${final_file}${sfx}" ]] || mv -f "${final_file}${sfx}" "${claude_failed}${sfx}"
+            done
+            if $USE_CODEX && call_codex "$synthesis_prompt" "$final_file"; then
+                log_ok "종합 완료 (Codex 대체)"
             else
                 log_error "종합 실패 — 마지막 라운드 결과 사용"
                 collect_previous_opinions "$ROUNDS" > "$final_file"
             fi
-        fi
-    elif $USE_GEMINI; then
-        log_info "━━━ 최종 종합 (Gemini/${GEMINI_MODEL}) ━━━"
-        if call_gemini "$synthesis_prompt" "$final_file"; then
-            log_ok "종합 완료"
-        else
-            log_error "종합 실패 — 마지막 라운드 결과 사용"
-            collect_previous_opinions "$ROUNDS" > "$final_file"
         fi
     else
         log_info "━━━ 최종 종합 ($(agent_label codex)) ━━━"
         if call_codex "$synthesis_prompt" "$final_file"; then
             log_ok "종합 완료"
         else
+            log_error "종합 실패 — 마지막 라운드 결과 사용"
             collect_previous_opinions "$ROUNDS" > "$final_file"
         fi
     fi
@@ -1394,7 +1330,7 @@ build_structured_report() {
         echo "| Session | \`${SESSION_ID}\` |"
         echo "| Mode | ${MODE} |"
         echo "| Rounds | ${ROUNDS} |"
-        echo "| Agents | $($USE_CLAUDE && echo 'Claude ')$($USE_GEMINI && echo 'Gemini ')$($USE_CODEX && echo 'Codex') |"
+        echo "| Agents | $($USE_CLAUDE && echo 'Claude ')$($USE_CODEX && echo 'Codex') |"
         echo "| Consensus threshold | ${CONSENSUS_THRESHOLD} |"
         echo "| Outcome | $(council_outcome) |"
         echo "| Started | $(jq -r '.started_at // "N/A"' "${SESSION_DIR}/manifest.json") |"
@@ -1428,14 +1364,14 @@ build_structured_report() {
         echo "## Token Usage"
         echo ""
 
-        # Gemini / Codex 누적 토큰
+        # Claude / Codex 누적 토큰
         local has_token_data=false
         echo "### 라운드별 사용량"
         echo ""
         echo "| Agent | Round | Input | Output | Cached | Total |"
         echo "|-------|-------|-------|--------|--------|-------|"
         for ((r = 1; r <= ROUNDS; r++)); do
-            for agent in claude gemini codex; do
+            for agent in claude codex; do
                 local tf="${SESSION_DIR}/r${r}_${agent}.md.tokens.json"
                 [[ ! -s "$tf" ]] && continue
                 local t_total
@@ -1468,7 +1404,6 @@ build_structured_report() {
         else
             echo "| Claude | (조회 불가) |"
         fi
-        echo "| Gemini | (한도 조회 불가 — Google AI Studio에서 확인) |"
         echo "| Codex | (한도 조회 불가 — OpenAI 대시보드에서 확인) |"
 
         echo ""
@@ -1498,7 +1433,7 @@ main() {
 
     log_info "주제: ${PROMPT}"
     log_info "모드: ${MODE} | 라운드: ${ROUNDS} | 합의 임계: ${CONSENSUS_THRESHOLD} | 유예: ${GRACE_PERIOD}s"
-    log_info "에이전트: $($USE_CLAUDE && echo 'Claude ')$($USE_GEMINI && echo 'Gemini ')$($USE_CODEX && echo 'Codex')"
+    log_info "에이전트: $($USE_CLAUDE && echo 'Claude ')$($USE_CODEX && echo 'Codex')"
     if $INSIDE_CLAUDE_CODE; then
         if $USE_CLAUDE; then
             log_warn "Claude Code 내부 실행 감지 — Claude CLI를 별도 프로세스로 참여시킵니다"
@@ -1572,8 +1507,7 @@ main() {
     # 최종 토큰 요약 (Claude 한도 포함)
     log_info "━━━ 토큰 & 한도 요약 ━━━"
     print_token_summary "$ROUNDS"
-    # Gemini/Codex 남은 한도 안내 (비대화형에서 조회 불가)
-    $USE_GEMINI && log_info "  ${DIM}[Tip]${NC} Gemini 남은 한도: gemini 실행 후 /stats session"
+    # Codex 남은 한도 안내 (비대화형에서 조회 불가)
     $USE_CODEX  && log_info "  ${DIM}[Tip]${NC} Codex 남은 한도: codex 실행 후 /status"
 
     echo ""

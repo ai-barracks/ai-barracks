@@ -122,13 +122,17 @@ _aib_record_edit() {
 # --- Which session ------------------------------------------------------------------
 # _session_log_client: the client whose agent called this, the nearest one among the
 # parents (none for a person's terminal). A Codex sandbox hides the parents, but then its
-# own environment says so; "?" when Claude's is there too.
+# own environment says so; "?" when Claude's is there too. A Gemini agent (no longer
+# supported) is "?" as well, so a Claude further up does not lend it its MAP_SESSION_ID.
 _session_log_client() {
     local p="$PPID" hops=0 comm
     if [ -n "${AIB_LIVE_PID:-}" ]; then echo "${AIB_LIVE_CLIENT:-claude}"; return 0; fi
     while [ "${p:-0}" -gt 1 ] && [ "$hops" -lt 8 ]; do
         comm="$(ps -o comm= -p "$p" 2>/dev/null)" || comm=""
-        case "${comm##*/}" in claude|codex|gemini) echo "${comm##*/}"; return 0 ;; esac
+        case "${comm##*/}" in
+            claude|codex) echo "${comm##*/}"; return 0 ;;
+            gemini) echo "?"; return 0 ;;
+        esac
         p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')" || p=""
         hops=$((hops + 1))
     done

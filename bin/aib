@@ -14,12 +14,12 @@
 #   git auto <status|set|run|ack|schedule>   Commit and push this barrack at intervals; off until set (1.20)
 #   status                                   Show active sessions and wiki stats
 #   sync [--dry-run] [path]                  Sync templates + protocol to barrack
-#   council [-r N] [-m MODE] [--gemini] "topic"  Run multi-LLM debate council
+#   council [-r N] [-m MODE] "topic"         Run multi-LLM debate council
 #   version                                  Show version
 
 set -euo pipefail
 
-AIB_VERSION="1.21.0"
+AIB_VERSION="1.22.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -236,7 +236,6 @@ PY
 client_name() {
     case "$1" in
         claude) echo "Claude Code" ;;
-        gemini) echo "Gemini CLI" ;;
         codex)  echo "Codex CLI" ;;
         slack)  echo "Slack Bot" ;;
         *)      echo "$1" ;;
@@ -833,7 +832,7 @@ cmd_sessions_gc() {
 # ============================================================
 
 # Resolve the agent PID by walking up from $PPID to the first ancestor whose
-# comm matches the client (claude/codex/gemini). Echoes "PID CONFIDENCE".
+# comm matches the client (claude/codex). Echoes "PID CONFIDENCE".
 # Honors AIB_LIVE_PID override (deterministic tests). Fallback: $PPID, low.
 _aib_anchor_pid() {
     local client="${1:-claude}"
@@ -1068,6 +1067,7 @@ _aib_conversation_session() {
 # when its process is gone.
 _aib_not_ours() {
     local own="sessions/.live/${1}.status" recorded owner pid conf f
+    # gemini-*: past records from before Gemini support was removed; never write them.
     case "$1" in codex-*|gemini-*) return 0 ;; esac
     [ -f "$own" ] || return 1
     [ -z "$(_aib_sidecar_field "$1" superseded_by)" ] || return 0
@@ -1587,31 +1587,6 @@ configure_hooks() {
         log_info "Claude Code not installed, skipping"
     fi
 
-    # Gemini CLI
-    if command -v gemini &>/dev/null; then
-        local gemini_settings="${AIB_GEMINI_SETTINGS:-$HOME/.gemini/settings.json}"
-        if [ -f "$gemini_settings" ]; then
-            if grep -q "aib hook" "$gemini_settings" 2>/dev/null; then
-                log_warn "Gemini hooks already configured"
-            else
-                if command -v jq &>/dev/null; then
-                    local tmp="${gemini_settings}.tmp"
-                    jq '.hooks = (.hooks // {}) |
-                        .hooks.SessionStart = [{"matcher": "startup", "hooks": [{"name": "map-session-start", "type": "command", "command": "aib hook start gemini"}]}] |
-                        .hooks.SessionEnd = [{"matcher": "exit", "hooks": [{"name": "map-session-end", "type": "command", "command": "aib hook end gemini"}]}]' \
-                        "$gemini_settings" > "$tmp" && mv "$tmp" "$gemini_settings"
-                    log_ok "Gemini CLI hooks configured (SessionStart + SessionEnd)"
-                else
-                    log_warn "jq not found — add Gemini hooks manually to ~/.gemini/settings.json"
-                fi
-            fi
-        else
-            log_warn "~/.gemini/settings.json not found"
-        fi
-    else
-        log_info "Gemini CLI not installed, skipping"
-    fi
-
     # Codex CLI: user-level hooks, like Claude's (one /hooks trust covers every
     # barrack). AIB_CODEX_HOOKS=0 opts out.
     if _aib_find_client codex >/dev/null || _aib_offer_install codex; then
@@ -1637,7 +1612,8 @@ inject_protocol() {
     local target="$1"
     local protocol_file="$TEMPLATE_DIR/session-memory-protocol.md"
 
-    for config_file in CLAUDE.md GEMINI.md AGENTS.md; do
+    # GEMINI.md is no longer created or synced; an existing one is left as is.
+    for config_file in CLAUDE.md AGENTS.md; do
         local fpath="$target/$config_file"
 
         if [ ! -f "$fpath" ]; then
@@ -1735,14 +1711,14 @@ render_skills_block() {
     echo "$SKILLS_MARKER_END"
 }
 
-# Inject (or refresh) the SKILLS_MARKER block in CLAUDE.md / GEMINI.md / AGENTS.md.
+# Inject (or refresh) the SKILLS_MARKER block in CLAUDE.md / AGENTS.md.
 # Same extract-and-rebuild pattern as inject_protocol — preserves user content.
 inject_skills_section() {
     local target="$1"
     local block
     block="$(render_skills_block "$target")"
 
-    for config_file in CLAUDE.md GEMINI.md AGENTS.md; do
+    for config_file in CLAUDE.md AGENTS.md; do
         local fpath="$target/$config_file"
         if [ ! -f "$fpath" ]; then
             log_warn "Skipping $config_file (not present — run inject_protocol first)"
@@ -2436,7 +2412,7 @@ _aib_records_newest() {
 
 # _aib_remediation_report <current_sid>: SessionStart lines (stdout → LLM) for the
 # violations of up to 3 earlier sessions (each delivered once) and the unresolved
-# Blockers of the latest earlier session. Shared by Claude/Gemini `hook start` and
+# Blockers of the latest earlier session. Shared by Claude's `hook start` and
 # Codex's native SessionStart.
 _aib_remediation_report() {
     local current="${1:-}" vfile prev_sid line shown=0
@@ -2613,7 +2589,7 @@ cmd_hook_continue() {
 # request as the client's own launch option. Not through a SessionStart hook: Codex's
 # shared daemon runs hooks with the environment of whichever session started it.
 # No quotes or backslashes: Codex gets it as one TOML string.
-_AIB_START_USAGE="Usage: aib start <claude|gemini|codex> [task] [--model M] [--effort E] [--skip-permissions] [--parallel]"
+_AIB_START_USAGE="Usage: aib start <claude|codex> [task] [--model M] [--effort E] [--skip-permissions] [--parallel]"
 _AIB_PARALLEL_TEXT="[AIB PARALLEL] 사용자가 이 세션에서 병렬 작업을 요청했다 (aib start --parallel). 깊게(deepen)를 요청했다면 제안 선택 전에는 위임하지 않고, 선택 후에는 고른 범위에만 이 지시를 적용한다. 각 단계에서 독립적인 조사·구현·검토는 다시 묻지 않고 서브에이전트에 나눠 동시에 맡긴다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않는다. 세션 파일 기록은 본 에이전트가 모아서 한다. 실행 전 승인은 [AIB POLICY]를 그대로 따른다."
 
 # _aib_codex_has_instructions: a config.toml Codex may read (the user's, or a project
@@ -2682,18 +2658,16 @@ cmd_start() {
         exit 1
     fi
 
-    case "$client" in claude|codex|gemini) ;; *) log_err "Unknown client: $client"; exit 1 ;; esac
+    case "$client" in claude|codex) ;; *) log_err "Unknown client: $client"; exit 1 ;; esac
     # The client may be off PATH (a GUI app's login shell skips ~/.zshrc, where
     # installers put ~/.local/bin): use the usual install folders, offer to
     # install it when it is nowhere.
-    if [ "$client" != gemini ]; then
-        local client_bin
-        client_bin="$(_aib_find_client "$client")" \
-            || { _aib_offer_install "$client" && client_bin="$(_aib_find_client "$client")"; } || exit 1
-        if ! command -v "$client" >/dev/null 2>&1; then
-            PATH="$(dirname "$client_bin"):$PATH"; export PATH
-            log_info "$(client_name "$client"): $client_bin (not on PATH)"
-        fi
+    local client_bin
+    client_bin="$(_aib_find_client "$client")" \
+        || { _aib_offer_install "$client" && client_bin="$(_aib_find_client "$client")"; } || exit 1
+    if ! command -v "$client" >/dev/null 2>&1; then
+        PATH="$(dirname "$client_bin"):$PATH"; export PATH
+        log_info "$(client_name "$client"): $client_bin (not on PATH)"
     fi
     local launch_args=()
     [ -z "$model" ] || launch_args+=(--model "$model")
@@ -2712,7 +2686,7 @@ cmd_start() {
 
     # 1.9.0: agent.yaml `approval: all` — every execution request waits for approval.
     # Claude enforces it natively: start in plan mode. Skipping permissions would
-    # bypass it, so it is refused for every client here. Codex and Gemini have no
+    # bypass it, so it is refused for every client here. Codex has no
     # switch that makes plan the default: the [AIB POLICY] line is guidance only.
     if [ "$(_aib_approval_policy .)" = all ]; then
         if $skip_permissions; then
@@ -2731,8 +2705,7 @@ cmd_start() {
     if $skip_permissions; then
         case "$client" in
             claude) skip_flags="--dangerously-skip-permissions" ;;
-            gemini) skip_flags="--yolo" ;;
-            codex)  skip_flags="--dangerously-bypass-approvals-and-sandbox" ;;
+            codex) skip_flags="--dangerously-bypass-approvals-and-sandbox" ;;
             *)      log_warn "Unknown client '$client': --skip-permissions ignored" ;;
         esac
         [ -n "$skip_flags" ] && log_warn "Permission skip enabled: $skip_flags"
@@ -2756,8 +2729,8 @@ cmd_start() {
         exec "$client" $skip_flags ${launch_args[@]+"${launch_args[@]}"}
     fi
 
-    # Non-Claude clients (Gemini / Codex): wrapper still owns the session row
-    # because those CLIs don't ship the AIB SessionStart/SessionEnd hooks.
+    # Codex: wrapper still owns the session row because the CLI doesn't ship the
+    # AIB SessionStart/SessionEnd hooks.
     local cname
     cname=$(client_name "$client")
     local session_id
@@ -2802,7 +2775,7 @@ cmd_start() {
             rm -f "sessions/.active"
         fi
 
-        # 2. Mark completed, the end-of-session checks (1.8.1: Codex and Gemini run through
+        # 2. Mark completed, the end-of-session checks (1.8.1: Codex runs through
         #    this wrapper and never reached `hook end`'s; once per session), and the seal.
         _aib_records_turn _aib_session_close "$session_id" || true
 
@@ -2826,7 +2799,7 @@ cmd_start() {
     # A shared Codex server does not pass those on: hooks find this start by its note.
     [ "$client" != codex ] || _aib_codex_launch_note "$session_id" || log_warn "No launch note: Codex may record this session in a separate file"
 
-    # Launch CLI with script capture (Gemini/Codex)
+    # Launch CLI with script capture (Codex)
     if [ -n "$skip_flags" ]; then
         script -q "$raw_file" "$client" $skip_flags ${launch_args[@]+"${launch_args[@]}"}
     else
@@ -2992,14 +2965,12 @@ cmd_wiki_lint() {
 # ============================================================
 cmd_council() {
     if [ $# -eq 0 ]; then
-        log_err "Usage: aib council [-r rounds] [-m mode] [--gemini] \"topic\""
+        log_err "Usage: aib council [-r rounds] [-m mode] \"topic\""
         echo "  -r N       Number of debate rounds (default: 2)" >&2
         echo "  -m MODE    Mode: debate|adversarial|pipeline (default: debate)" >&2
-        echo "  --gemini   Include Gemini (default council is Claude+Codex)" >&2
         echo "" >&2
         echo "Examples:" >&2
         echo "  aib council \"REST vs gRPC\"" >&2
-        echo "  aib council --gemini \"Claude+Gemini+Codex comparison\"" >&2
         echo "  aib council -m adversarial -r 3 \"Kafka vs Pulsar\"" >&2
         exit 1
     fi
@@ -3451,7 +3422,7 @@ _aib_sync_files() {
     local target="$1" dry_run="$2"
     # 1. Protocol injection (existing)
     if $dry_run; then
-        log_info "[dry-run] Would update protocol in CLAUDE.md, GEMINI.md, AGENTS.md"
+        log_info "[dry-run] Would update protocol in CLAUDE.md, AGENTS.md"
     else
         inject_protocol "$target"
     fi
@@ -3790,6 +3761,15 @@ case "${1:-}" in
     start)   shift; cmd_start "$@" ;;
     hook)
         shift
+        # Gemini support was removed: a hook an older `aib init` left in
+        # ~/.gemini/settings.json still calls `aib hook start|end|event gemini`.
+        # Succeed silently without touching state; drain a piped payload so the
+        # caller never sees a broken pipe, but never read from a terminal.
+        case "${1:-}:${2:-}" in
+            start:gemini|end:gemini|event:gemini)
+                [ -t 0 ] || cat >/dev/null 2>&1 || true
+                exit 0 ;;
+        esac
         # Outside a barrack: silent no-op (native codex checks itself: its
         # Stop must still answer {}).
         case "${1:-}" in start|end|continue|event) _aib_is_barrack || exit 0 ;; esac
@@ -3924,7 +3904,7 @@ case "${1:-}" in
         echo "  barracks add <path> [--json]   Register an existing barrack (no project file changes)"
         echo "  barracks audit [path] [--json|--request]  Template features this barrack does not use yet, how to fix each"
         echo "  defaults get|set <key> [value] Personal defaults: approval, claude_memory (new barracks), recall (this Mac)"
-        echo "  council [-r N] [-m MODE] [--gemini] \"topic\"  Run multi-LLM debate council"
+        echo "  council [-r N] [-m MODE] \"topic\"  Run multi-LLM debate council"
         echo "  version                        Show version"
         ;;
     *)

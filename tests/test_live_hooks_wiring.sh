@@ -12,14 +12,15 @@ if ! command -v claude >/dev/null 2>&1; then
   echo "SKIP: claude CLI not installed (configure_hooks gates on it)"; exit 0
 fi
 
-AIB_CLAUDE_SETTINGS="$SETTINGS" AIB_GEMINI_SETTINGS="$TMP/gem.json" configure_hooks claude >/dev/null 2>&1
+export AIB_CODEX_HOOKS=0 CODEX_HOME="$TMP/codex-home"   # never touch the real Codex config
+AIB_CLAUDE_SETTINGS="$SETTINGS" configure_hooks claude >/dev/null 2>&1
 for ev in SessionStart SessionEnd UserPromptSubmit PreToolUse PostToolUse PermissionRequest Notification Stop; do
   jq -e --arg e "$ev" '.hooks[$e]' "$SETTINGS" >/dev/null 2>&1 || fail "hook $ev not registered"
 done
 jq -e '.hooks.PreToolUse[0].hooks[0].command | test("hook event claude PreToolUse")' "$SETTINGS" >/dev/null 2>&1 \
   || fail "PreToolUse command wrong"
 # idempotency: re-run must not duplicate
-AIB_CLAUDE_SETTINGS="$SETTINGS" AIB_GEMINI_SETTINGS="$TMP/gem.json" configure_hooks claude >/dev/null 2>&1
+AIB_CLAUDE_SETTINGS="$SETTINGS" configure_hooks claude >/dev/null 2>&1
 [ "$(jq '.hooks.SessionStart | length' "$SETTINGS")" = "1" ] || fail "SessionStart duplicated on re-run"
 [ "$(jq '.hooks.PreToolUse | length' "$SETTINGS")" = "1" ] || fail "PreToolUse duplicated on re-run"
 pass "configure_hooks wires all liveness events + idempotent"

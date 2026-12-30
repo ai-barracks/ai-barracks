@@ -105,7 +105,16 @@ cd "$TMP/par"
 printf '# developer_instructions = "old"\n' > "$CODEX_HOME/config.toml"
 start codex --parallel && grep -q 'AIB PARALLEL' "$PROFILE_ARGS" || fail "a commented-out key turned --parallel off"
 rm -f "$CODEX_HOME/config.toml"
-# Gemini has no such option: a warning, and it still starts.
-start gemini --parallel || fail "start gemini --parallel"
-grep -q 'WARN.*--parallel' "$TMP/out" && ! grep -q 'AIB PARALLEL' "$PROFILE_ARGS" || fail "gemini: --parallel must warn and be left out"
-echo 'PASS: --parallel never replaces the user'"'"'s developer_instructions; Gemini warns'
+echo 'PASS: --parallel never replaces the user'"'"'s developer_instructions'
+
+# Gemini support was removed: even with a gemini binary on PATH, start refuses it
+# before anything runs (no launch, no session file).
+for args in 'gemini' 'gemini --parallel'; do
+    rm -f "$PROFILE_ARGS"
+    # shellcheck disable=SC2086
+    if PATH="$TMP/bin:$PATH" "$ROOT/bin/aib" start $args </dev/null >"$TMP/out" 2>&1; then fail "start $args succeeded"; fi
+    [ ! -e "$PROFILE_ARGS" ] || fail "start $args reached the gemini binary"
+    grep -q 'gemini' "$TMP/out" || fail "start $args: the refusal does not name the client"
+done
+[ -z "$(ls sessions/gemini-* 2>/dev/null)" ] || fail "a refused gemini start left a session file"
+echo 'PASS: aib start gemini is refused before launch'

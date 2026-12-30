@@ -140,14 +140,15 @@ printf '\n<!-- note -->\n' >> "sessions/${ESID}.md"   # still pending/no log/no 
     || fail "clean should remove an intact empty session together with its seal"
 pass "clean skips changed sealed sessions and removes intact ones with their seal"
 
-# --- 9. `aib start` wrapper (Gemini/Codex without native hooks) seals on exit ----
-mkdir -p "${TMP}/stubs"
-printf '#!/bin/bash\nexit 0\n' > "${TMP}/stubs/gemini"
+# --- 9. `aib start` wrapper (Codex without native hooks) seals on exit ----------
+mkdir -p "${TMP}/stubs" "${TMP}/codex-home"
+printf '#!/bin/bash\nexit 0\n' > "${TMP}/stubs/codex"
 printf '#!/bin/bash\nexit 0\n' > "${TMP}/stubs/claude"   # summarizer: empty output
-chmod +x "${TMP}/stubs/gemini" "${TMP}/stubs/claude"
-PATH="${TMP}/stubs:$PATH" "$AIB_BIN" start gemini "wrapper task" </dev/null >/dev/null 2>&1
-WSID="$(ls -t sessions/gemini-*.md 2>/dev/null | head -1 | xargs basename 2>/dev/null | sed 's/\.md$//')"
-[ -n "$WSID" ] || fail "wrapper did not create a gemini session"
+chmod +x "${TMP}/stubs/codex" "${TMP}/stubs/claude"
+PATH="${TMP}/stubs:$PATH" AIB_CODEX_HOOKS=0 CODEX_HOME="${TMP}/codex-home" \
+    "$AIB_BIN" start codex "wrapper task" </dev/null >/dev/null 2>&1
+WSID="$(ls -t sessions/codex-2*.md 2>/dev/null | head -1 | xargs basename 2>/dev/null | sed 's/\.md$//')"
+[ -n "$WSID" ] || fail "wrapper did not create a codex session"
 grep -q '^- \*\*Status\*\*: completed' "sessions/${WSID}.md" || fail "wrapper did not complete the session"
 [ -f "sessions/.seals/${WSID}.sha256" ] && [ "$(_aib_seal_state "$WSID")" = intact ] \
     || fail "aib start wrapper must seal the ended session"

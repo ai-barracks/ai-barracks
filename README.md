@@ -43,7 +43,7 @@ Git-native AI agent workspace — 하네스 엔지니어링, LLM-Wiki, GitAgent�
 | **🪜 더 높게, 더 깊게** | [Felix Rieseberg, 2026](https://felixrieseberg.com/how-to-be-more-ambitious-a-tutorial-for-humans-with-models/) | 모델에게 요청 너머의 결과까지 맡기고, 판정은 모델 밖의 도구가 한다 — 먼저 템플릿이 옛 배럭과 새 배럭에 실제로 닿게: 배럭마다 쓰지 않는 기능을 점검하고, 새 배럭은 폴더에서 확인 명령을 찾아 세팅한다. 확인 명령은 aib가 돌려 종료 코드로 판정하고, 원할 때는 요청을 더 깊은 버전으로 다시 써서 고르게 한다 ([설계 노트](#설계-노트-rieseberg-글을-읽고-우리-식으로-바꾼-것)) |
 
 이 모든 것을 하나의 **"배럭(Barrack)"** 단위로 패키징한 것이 **AI Barracks**이며,
-여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다.
+여러 배럭을 데스크톱에서 GUI로 관제하기 위한 동반 프로젝트가 **[AI Barracks CommandCenter (CC)](https://github.com/ai-barracks/ai-barracks-cc)** 입니다. CC 2.17.0부터 배럭을 만들 때 aib 1.22.0 미만이거나 버전을 확인할 수 없으면 다른 CLI의 전역 hook 변경 가능성을 먼저 안내합니다.
 
 ---
 
@@ -77,10 +77,10 @@ DB도 서버도 SaaS도 필요 없습니다. **Git repo 하나가 에이전트�
 | 🎣 **Hook 기반 자동화** | LLM이 프로토콜을 잊어도 시스템은 정상 동작. 세션 등록/정리/요약 전부 자동 |
 | 🧪 **불변식 강제** | 세션 종료 시 위반 자동 감지 → 다음 세션에 remediation 주입 |
 | 📖 **Karpathy LLM-Wiki** | Index만 로딩, 필요한 토픽만 선택 로드 — 토큰 경제성 |
-| 🗳️ **Multi-LLM Council** | 기본 Claude + Codex 병렬 실행으로 합의 도출 (`--gemini`로 Gemini 포함 가능) |
+| 🗳️ **Multi-LLM Council** | Claude + Codex 병렬 실행으로 합의 도출 |
 | 🌐 **Barrack Registry** | 프로젝트별 배럭 관리 + 키워드 기반 라우팅 (Slack bot 연동) |
 | 🧾 **Veritable Records** | 세션 기록은 절대 지우지 않는 실록(Silok) — 의사결정 이력의 영구 보존 |
-| 🧪 **Skills** | `skills/<slug>/SKILL.md`를 first-class 자원으로 다룹니다 — Anthropic Agent Skills 표준 + ai-barracks 확장(`aib_version`, `upstream`). `aib sync`가 Claude `.claude/skills/<slug>` 및 Codex `.agents/skills/<slug>` 상대 링크(W1)와 Gemini/Codex용 `Available Skills` 카탈로그 블록(W2)을 자동 wiring. |
+| 🧪 **Skills** | `skills/<slug>/SKILL.md`를 first-class 자원으로 다룹니다 — Anthropic Agent Skills 표준 + ai-barracks 확장(`aib_version`, `upstream`). `aib sync`가 Claude `.claude/skills/<slug>` 및 Codex `.agents/skills/<slug>` 상대 링크(W1)와 CLAUDE.md·AGENTS.md의 `Available Skills` 카탈로그 블록(W2)을 자동 wiring. |
 
 ---
 
@@ -113,7 +113,7 @@ aib status
 - ✅ claude·codex가 PATH에 없어도 흔한 설치 위치(`~/.local/bin`, Homebrew, npm·nvm 등)에서 찾고, 아예 없으면 터미널에서 물어본 뒤 공식 방법으로 설치(v1.6.2)
 - ✅ 글로벌 배럭 레지스트리(`~/.aib/barracks.json`) 등록
 - ✅ 어느 Git 저장소에도 속하지 않은 폴더면 `git init`(커밋은 만들지 않음). 저장소 안의 하위 폴더면 그대로 두고 그 저장소를 알려 줌. `--no-git`이면 건너뜀(v1.11)
-- ✅ `CLAUDE.md`, `GEMINI.md`, `AGENTS.md`에 Session-Memory Protocol 주입
+- ✅ `CLAUDE.md`, `AGENTS.md`에 Session-Memory Protocol 주입
 
 ### 새 맥에서 처음 쓸 때
 
@@ -141,6 +141,15 @@ Homebrew는 맥에 받아 둔 **tap 사본**으로만 새 버전을 압니다. �
 
 2026-10-01 검증 환경(macOS 27 / Homebrew 5.1.15 / CLT 26.5)에서는 dependency bottle 부재·CLT 버전 요구로 Homebrew 설치가 완료되지 않아, SHA256을 확인한 v1.4.0 archive와 기존 system `jq`로 수동 설치했습니다. 지원 환경의 Homebrew CI PASS와 이 수동 설치 결과는 별개의 증거입니다. [설치·검증·복구 안내](docs/installation.md)를 확인하세요.
 
+### Gemini 지원 제거
+
+aib는 Gemini CLI 지원을 없앴습니다. `aib start gemini`와 `aib council --gemini`가 사라졌고, 남은 Gemini hook이 불려도 아무것도 하지 않습니다. 지난 세션 기록(`sessions/gemini-*`)과 봉인은 실록이라 그대로 둡니다.
+
+aib는 `GEMINI.md`와 `~/.gemini/settings.json`을 건드리지 않으니, 더 쓰지 않는다면 손으로 정리하세요.
+
+- **배럭의 `GEMINI.md`**: aib 마커(`<!-- AIB:...`, 옛 판은 `<!-- MAP:...`) 밖에 직접 쓴 내용이 있으면 먼저 옮긴 뒤 지웁니다.
+- **`~/.gemini/settings.json`**: 먼저 백업하고, `hooks.SessionStart`·`hooks.SessionEnd`에서 command가 `aib hook ... gemini`인 항목만 지웁니다. 다른 설정은 두고, 고친 뒤 JSON이 깨지지 않았는지 확인합니다.
+
 ---
 
 ## 🏗️ 아키텍처
@@ -165,7 +174,6 @@ Homebrew는 맥에 받아 둔 **tap 사본**으로만 새 버전을 압니다. �
 ```
 your-barrack/
 ├── CLAUDE.md        ← Claude Code용 프로토콜 주입 (마커 안쪽만 관리)
-├── GEMINI.md        ← Gemini CLI용
 ├── AGENTS.md        ← Codex CLI용
 ├── SOUL.md          ← 에이전트 정체성             [USER-OWNED]
 ├── RULES.md         ← 행동 규칙 (상한 기본 32KB)   [AUTO-GROW]
@@ -265,7 +273,7 @@ OpenAI/Anthropic의 Harness Engineering 패턴 — *"LLM에게 규칙을 말하�
 | CLI | 원문 | aib의 처리 |
 |-----|------|-----------|
 | Claude Code | `~/.claude/projects/<slug>/<uuid>.jsonl` — Claude Code가 `cleanupPeriodDays`(기본 약 30일) 뒤 삭제 | **v1.6.0+: `~/.aib/archive`에 검증된 gzip으로 보관** + 메타데이터 digest |
-| Gemini / Codex (`aib start`) | `script -q` 캡처 `sessions/{id}.raw` (0600, gitignore) | 그대로 보존 |
+| Codex (`aib start`) | `script -q` 캡처 `sessions/{id}.raw` (0600, gitignore) | 그대로 보존 |
 | Codex native hooks | Codex 자체 저장소 | 아직 연결 안 됨 |
 
 **Claude 전사본 보관 (v1.6.0)**
@@ -305,7 +313,7 @@ aib archive prune --older-than N # N일 지난 보관본 삭제 (기록 남김).
 
 ## 🎭 Multi-LLM Council
 
-`aib council`은 기본적으로 **Claude Code + Codex CLI (runtime default)** 을 병렬 실행해 합의를 도출하는 토론 오케스트레이터입니다. Gemini는 현재 기본 제외이며 필요할 때 `--gemini`로 포함할 수 있습니다.
+`aib council`은 **Claude Code + Codex CLI (runtime default)** 를 병렬 실행해 합의를 도출하는 토론 오케스트레이터입니다.
 
 ```bash
 aib council "REST vs gRPC"
@@ -326,7 +334,7 @@ AIB_COUNCIL_CODEX_MODEL='your-available-model-id' AIB_COUNCIL_CODEX_EFFORT=mediu
 aib council "검토 주제"
 ```
 
-Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/MCP tools와 hooks를 비활성화하고, Codex는 read-only sandbox 및 user-config/통합 기능 격리를 사용합니다. 기존 Council의 권한 우회는 기본값에서 제거했습니다. Gemini도 `--yolo`를 넘기지 않지만, 동등한 tool 격리 검증은 아직 미완료입니다. 미지원 CLI flag는 실패하며 자동으로 우회하지 않습니다. Codex의 user config를 제외하므로 저장한 model/effort 대신 runtime 기본값 또는 위 override를 사용합니다. 최신 설치·계정과 실제 호출 E2E는 별도 검증이 필요합니다.
+Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/MCP tools와 hooks를 비활성화하고, Codex는 read-only sandbox 및 user-config/통합 기능 격리를 사용합니다. 기존 Council의 권한 우회는 기본값에서 제거했습니다. 미지원 CLI flag는 실패하며 자동으로 우회하지 않습니다. Codex의 user config를 제외하므로 저장한 model/effort 대신 runtime 기본값 또는 위 override를 사용합니다. 최신 설치·계정과 실제 호출 E2E는 별도 검증이 필요합니다.
 
 ### 3가지 토론 모드
 
@@ -334,7 +342,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
 |------|------|
 | `debate` *(기본)* | 자유 분석 → 교차 리뷰 |
 | `adversarial` | 매 라운드 1명이 반대론자(Devil's Advocate) 역할 |
-| `pipeline` | 역할 고정: Claude 설계안 작성 → Codex 리뷰 (`--gemini` 사용 시 Gemini 계획) |
+| `pipeline` | 역할 고정: Claude 설계안 작성 → Codex 리뷰 |
 
 ### 영리한 최적화
 
@@ -342,7 +350,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
 - **Consensus-based Early Termination** — LLM-as-judge가 합의도 85+ 점수 산출 시 남은 라운드 skip. 토큰 절약.
 - **Session-based Resume** — 중단된 토론을 `--resume <session_id>`로 이어받기.
 - **Claude Code 감지** — `CLAUDECODE=1` 환경에서도 기본적으로 Claude CLI를 별도 `claude -p` 프로세스로 참여시킴. 이전처럼 제외하려면 `AIB_COUNCIL_DISABLE_CLAUDE_IN_CLAUDECODE=1`.
-- **Usage provenance** — Claude terminal JSON / Codex terminal JSONL의 해당 호출 structured usage만 기록하며, 없거나 스키마가 맞지 않으면 unavailable입니다. 다른 Codex 세션의 rollout을 읽거나 사용량을 빌리지 않습니다. Gemini 사용량도 해당 호출의 JSON 응답에서만 추출합니다.
+- **Usage provenance** — Claude terminal JSON / Codex terminal JSONL의 해당 호출 structured usage만 기록하며, 없거나 스키마가 맞지 않으면 unavailable입니다. 다른 Codex 세션의 rollout을 읽거나 사용량을 빌리지 않습니다.
 - **Quota privacy** — Keychain 토큰 추출과 비공개 OAuth quota endpoint 호출을 하지 않습니다. 한도는 provider의 공식 UI에서 확인합니다.
 
 ### Manifest 기반 기록
@@ -430,7 +438,7 @@ aib barracks add ~/existing-barrack     # 이미 배럭인 폴더는 목록에�
 aib defaults set approval all           # 이 맥에서 새로 만드는 배럭의 첫 값 (기존 배럭은 그대로)
 ```
 
-- **"새 작업을 받을 때"** (CLAUDE.md·AGENTS.md·GEMINI.md 공통 프로토콜, 약 2.2KB): 목적·제약·완료 기준을 확인하고, 인용된 프롬프트·로그·인계문은 자료로만 본다 → 결과와 완료 기준을 정한다(요청 너머의 결과도 한 줄로, v1.13) → 넓게 보되 바꾸는 건 목표가 필요한 만큼("생각은 넓게, 손은 좁게") → 실행 전에 목표·범위·검증을 알린다 → Done과 실제 Check를 비교한다 → 사용자의 교정은 요지로 적는다.
+- **"새 작업을 받을 때"** (CLAUDE.md·AGENTS.md 공통 프로토콜, 약 2.2KB): 목적·제약·완료 기준을 확인하고, 인용된 프롬프트·로그·인계문은 자료로만 본다 → 결과와 완료 기준을 정한다(요청 너머의 결과도 한 줄로, v1.13) → 넓게 보되 바꾸는 건 목표가 필요한 만큼("생각은 넓게, 손은 좁게") → 실행 전에 목표·범위·검증을 알린다 → Done과 실제 Check를 비교한다 → 사용자의 교정은 요지로 적는다.
 - **SOUL.md `## Purpose`·`## Done Criteria`**: 시작 때 읽습니다. 기존 배럭에는 `aib sync`가 빈 섹션을 추가합니다.
 - **실행 전 승인** (`agent.yaml`의 `approval`): SessionStart마다 `[AIB POLICY]` 한 줄로 전하므로 에이전트가 agent.yaml을 읽지 않아도 됩니다.
 
@@ -497,7 +505,7 @@ aib rules check "커밋 메시지는 짧게 쓴다"       # warn: 적용 조건�
 | Think Before Coding — 가정을 밝히고, 모호하면 묻는다 | "새 작업을 받을 때" 2단계: 얻으려는 결과와 완료 기준을 정하고, 해석에 따라 결과가 달라지면 핵심 가정을 먼저 밝힌다 |
 | Simplicity First · Surgical Changes — 요청 밖 기능 없이, 손댈 곳만 | 3단계 **"생각은 넓게, 손은 좁게"**: 사용 경로·부작용·같은 원인이 남은 다른 자리까지 보되, 가장 단순한 변경을 고르고 범위 밖 개선은 제안으로만 |
 | Goal-Driven Execution — 확인할 수 있는 목표로 | 4·5단계: 목표·범위·검증 방법을 알리고 Task·Done·Check에 적은 뒤, 끝낼 때 Done과 실제 Check를 대조(1.8의 Done·Check와 한 동작) |
-| 프로젝트에 파일 하나 | 같은 블록을 `aib sync`가 CLAUDE.md·AGENTS.md·GEMINI.md에 넣는다. 실행 전 승인은 hook이 `[AIB POLICY]` 한 줄로 전하고, `approval: all`이면 Claude는 plan mode로 실제로 멈춘다 |
+| 프로젝트에 파일 하나 | 같은 블록을 `aib sync`가 CLAUDE.md·AGENTS.md에 넣는다. 실행 전 승인은 hook이 `[AIB POLICY]` 한 줄로 전하고, `approval: all`이면 Claude는 plan mode로 실제로 멈춘다 |
 | (없음) | 사용자 교정은 세션 파일 `## Corrections`에 요지로. 두 세션에서 같은 취지면 규칙 후보가 되고, 사용자가 채택할 때만 RULES.md에 들어간다 |
 
 규칙을 말로만 두지 않는다는 원칙([Design Philosophy 1](#1-llm의-지시-수행을-믿지-않는다))대로, 문장은 프롬프트에 두되 강제할 수 있는 것은 hook과 설정으로 옮겼습니다. Codex는 plan mode를 기본으로 켜는 공식 설정이 없어 안내만 합니다. 이 방식으로 같은 교정이 실제로 줄어드는지는 아직 재지 않았습니다. 두 모델의 시안을 대조한 설계 전체는 [docs/rfcs/v1.9-working-style.md](docs/rfcs/v1.9-working-style.md)에 있습니다.
@@ -561,7 +569,7 @@ aib usage --import <파일>        # 새 맥에서 되돌리기 (v1.21)
 - **모르는 것은 0이 아닙니다**: 사용량이 없는 요청, 날짜가 없거나 오늘보다 뒤인 요청, 수명을 모르는 캐시 쓰기, 읽지 못한 기록을 따로 셉니다. 금액은 내지 않습니다(계약과 중계 서버마다 단가가 다릅니다).
 - **쌓기**: Claude Code는 대화 기록을 약 30일 뒤 지웁니다. 그래서 대화 기록마다 작은 합계 파일을 `~/.aib/usage/`(0700, 파일 0600)에 두고, 원본이 지워져도 남깁니다. `aib usage`를 부를 때와, 세션을 시작할 때 하루 한 번 뒤에서 모읍니다. 끄기: `aib defaults set usage off` 또는 `AIB_USAGE=off`. 담는 것은 숫자·모델 이름·작업 폴더 경로이고 대화 내용은 담지 않습니다.
 - **에이전트에게는 말하지 않습니다**: 비용을 의식한 에이전트가 확인을 줄일 수 있어, 세션 문맥에 넣지 않습니다.
-- **대화 기록이 없는 호출(v1.21)**: `aib verify`와 `aib council`은 대화 기록을 남기지 않습니다. 그래서 부를 때마다 숫자를 따로 적고 "교차 확인", "council"로 나누어 보여 줍니다. council의 Gemini, Claude Code가 그 안에서 따로 부른 보조 모델, 1.21 전의 호출은 없습니다.
+- **대화 기록이 없는 호출(v1.21)**: `aib verify`와 `aib council`은 대화 기록을 남기지 않습니다. 그래서 부를 때마다 숫자를 따로 적고 "교차 확인", "council"로 나누어 보여 줍니다. Claude Code가 그 안에서 따로 부른 보조 모델, 1.21 전의 호출은 없습니다.
 - **기기 밖에 남기기(v1.21)**: 기기가 고장 나면 `~/.aib/usage`도 사라집니다. `--export <폴더>`는 모은 기록을 그 폴더에 `aib-usage-<임의 번호>.jsonl` 하나로 씁니다(0600). `--daily`를 붙이면 세션을 시작할 때 하루 한 번 다시 씁니다(끄기: `--export off`). 폴더는 직접 정합니다. 숫자·모델 이름과 함께 **작업 폴더 경로**가 들어 있으니 회사 자료라면 둘 곳을 확인하세요. `--import`는 이미 있는 기록을 건너뛰고, 같은 대화가 더 길어졌으면 바꿔 넣어 두 번 세지 않습니다. 이 기기에서 지워지거나 깨진 기록도 내보낸 파일에는 남습니다. 폴더 경로가 달라진 배럭의 옛 기록은 "배럭 밖"으로 보입니다.
 - **빠지는 것**: claude.ai와 다른 기기의 사용량(가져온 것은 셉니다). Codex가 압축한 옛 기록(`.jsonl.zst`)은 `zstd`가 있어야 읽습니다. 다른 대화로 갈라진 기록에 같은 요청이 복사되어 있으면 두 번 셀 수 있습니다.
 
@@ -713,7 +721,7 @@ Slack 메시지 → barracks.json에서 키워드 매칭
 | `aib barracks [list\|remove\|route\|refresh]` | 글로벌 배럭 관리 |
 | `aib sync [--dry-run] [path]` | 템플릿 업그레이드 (파일별 안전 전략) |
 | `aib sync --dry-run --json [path]` / `--growth-policy` | sync가 만들고 바꿀 것과 GROWTH.md 교정 정책 갱신 여부 / 갱신 (v1.9) |
-| `aib council [-r N] [-m MODE] [--gemini] "topic"` | 멀티 LLM 합의 도출 |
+| `aib council [-r N] [-m MODE] "topic"` | 멀티 LLM 합의 도출 (Claude + Codex) |
 | `aib git auto set [dir] [--commit <주기\|off>] [--push <주기\|off>]` | 배럭별 자동 commit·자동 push 주기(`15m 30m 1h 3h 6h 12h 1d`)를 따로 켜고 바꾸고 끔. 처음은 둘 다 꺼짐 (v1.19) |
 | `aib git auto status\|run\|ack [dir] [--json]` / `schedule install\|uninstall\|status` | 상태와 멈춘 이유 / 지금 한 번 / WatchTower 결과 확인함 / 이 맥의 예약 하나 설치·제거 (v1.19) |
 | `aib handoff <id> [--query T] [--json] [--write …]` | 이어받기용 요약 + 관련 근거 미리보기, 인계 파일 작성, `--prune` (v1.7) |
@@ -758,7 +766,7 @@ aib git auto status                     # 마지막 결과와 멈춘 이유
 각 배럭은 `skills/<slug>/SKILL.md` 형태로 호출 가능한 스킬을 등록합니다 (Anthropic Agent Skills 호환). v1.2부터는 등록만 하면 활성 세션에 **자동 노출**됩니다:
 
 - **Claude Code** — `aib sync`가 `.claude/skills/<slug>` 상대 심볼릭 링크를 생성. Claude의 native skill discovery가 이를 로드해 system reminder의 skill 목록에 노출하고, 네이티브 `Skill` 도구로 호출 가능합니다.
-- **Gemini / Codex** — `aib sync`가 `Available Skills` 카탈로그 블록을 CLAUDE.md/GEMINI.md/AGENTS.md (이 셋은 byte-identical) 안에 자동 주입. 에이전트는 SKILL.md를 텍스트로 읽고 문서화된 명령을 실행합니다.
+- **Codex** — `aib sync`가 `.agents/skills/<slug>` 링크와 함께 `Available Skills` 카탈로그 블록을 CLAUDE.md/AGENTS.md (이 둘은 byte-identical) 안에 자동 주입. 에이전트는 SKILL.md를 텍스트로 읽고 문서화된 명령을 실행합니다.
 
 **Lifecycle:**
 
@@ -804,7 +812,6 @@ $ aib skills doctor
 | Client | Mapped Flag | Effect |
 |--------|-------------|--------|
 | Claude | `--dangerously-skip-permissions` | 모든 tool call 자동 승인 |
-| Gemini | `--yolo` | Sandbox 비활성화 + 자동 승인 |
 | Codex | `--dangerously-bypass-approvals-and-sandbox` | 자동 실행 모드 (Codex CLI ≥ 0.128: 구 `--full-auto`는 거부됨) |
 
 > ⚠️ **주의**: 신뢰할 수 없는 환경이나 프로덕션에서는 사용하지 마세요. 모든 tool call이 확인 없이 실행됩니다.
@@ -823,7 +830,6 @@ aib start claude --parallel "릴리스 노트 후보 세 곳을 조사해줘"
 |--------|---------------|
 | Claude | `--append-system-prompt` |
 | Codex | `-c developer_instructions=…` — `config.toml`에 이미 `developer_instructions`가 있으면 바꾸지 않고 경고만 합니다 |
-| Gemini | 없음(경고 후 그대로 시작) |
 
 - 요청이지 강제가 아닙니다. 같은 파일을 고치거나 앞 결과가 필요한 일은 나누지 않도록 적혀 있습니다.
 - 에이전트를 여럿 쓰는 만큼 사용량(한도)이 더 빨리 줄어듭니다.
@@ -844,7 +850,7 @@ aib sync /path/to/barrack            # 실제 적용
 
 | 전략 | 대상 파일 | 동작 |
 |------|---------|------|
-| **Protocol injection** | `CLAUDE.md`, `GEMINI.md`, `AGENTS.md` | 마커 안쪽만 교체, 사용자 내용 보존 |
+| **Protocol injection** | `CLAUDE.md`, `AGENTS.md` | 마커 안쪽만 교체, 사용자 내용 보존 |
 | **Section guard** | `SOUL.md`, `RULES.md` | 누락된 H2 섹션만 빈 스텁 추가. 기존 내용 불변 |
 | **YAML field merge** | `agent.yaml` | 누락 필드만 기본값으로 추가 |
 | **Scaffold** | `wiki/Index.md`, `wiki/Aliases.md`, `GROWTH.md` | 파일 없으면 생성, 있으면 skip |
@@ -898,7 +904,7 @@ Wiki도 마찬가지. Index만 항상 로드하고 토픽은 on-demand. **세션
 
 ### 3. 특정 CLI에 묶이지 않는다
 
-Claude/Gemini/Codex가 **동일한 파일 포맷**(`sessions/{id}.md`, `wiki/`, `RULES.md`)을 공유합니다. 한 CLI가 죽어도 다른 CLI가 파일을 읽고 이어받기가 됩니다. 벤더 종속성 없는 구조입니다.
+Claude/Codex가 **동일한 파일 포맷**(`sessions/{id}.md`, `wiki/`, `RULES.md`)을 공유합니다. 한 CLI가 죽어도 다른 CLI가 파일을 읽고 이어받기가 됩니다. 벤더 종속성 없는 구조입니다.
 
 ### 4. 실록(Veritable Records)은 지우지 않는다
 
@@ -1027,7 +1033,7 @@ v1(Tauri v2 + React)은 [`v1` 브랜치](https://github.com/ai-barracks/ai-barra
 - **macOS** *(현재 macOS 전용)*
 - **Homebrew**
 - **jq** *(자동 설치됨)*
-- Claude Code, Codex CLI 중 **하나 이상**(Gemini CLI도 계속 지원) — claude·codex가 없으면 `aib init`·`aib start`가 물어보고 공식 방법으로 설치합니다(`aib install <claude|codex>`, v1.6.2)
+- Claude Code, Codex CLI 중 **하나 이상** — claude·codex가 없으면 `aib init`·`aib start`가 물어보고 공식 방법으로 설치합니다(`aib install <claude|codex>`, v1.6.2)
 
 ---
 

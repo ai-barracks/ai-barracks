@@ -3,7 +3,7 @@
 #
 # Strategies:
 #   scaffold    = create if missing (with {{WORKSPACE_NAME}} substitution if needed)
-#   inject      = marker-based injection into config files (CLAUDE.md, GEMINI.md, AGENTS.md)
+#   inject      = marker-based injection into config files (CLAUDE.md, AGENTS.md)
 #   runtime     = never copy to barrack (used by aib at runtime only)
 #   sections    = ensure H2 sections from template exist in barrack file
 #   yaml-merge  = add missing top-level YAML keys with default values

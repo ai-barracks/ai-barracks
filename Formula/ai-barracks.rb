@@ -21,7 +21,6 @@ class AiBarracks < Formula
     system bin/"aib", "version"
     ENV["AIB_REGISTRY"] = (testpath/"registry.json").to_s
     ENV["AIB_CLAUDE_SETTINGS"] = (testpath/"claude-settings.json").to_s
-    ENV["AIB_GEMINI_SETTINGS"] = (testpath/"gemini-settings.json").to_s
     system bin/"aib", "init", testpath/"fixture"
     before_protocol = (testpath/"fixture/AGENTS.md").read
     before_agent = (testpath/"fixture/agent.yaml").read
