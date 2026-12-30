@@ -1,5 +1,34 @@
 # Changelog
 
+## [1.20.0] - 2026-12-30
+
+A barrack can commit and push itself, at intervals you choose. Both are off until you set them.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib git auto set --commit 1h              # in a barrack; nothing changes until you do
+aib git auto schedule install             # once per Mac: without it nothing runs by itself
+```
+
+### Added
+- **`aib git auto set [dir] [--commit <every|off>] [--push <every|off>]`**: two separate intervals per barrack, 15m to 1d. Commit alone stays on this Mac. Push alone sends commits that are there and makes none. Connecting a repository or a remote switches nothing on.
+  - The setting is in `~/.aib/git-auto.json`, never in the repository: a clone cannot bring a permission along. It holds for the repository, branch and push address you agreed to. When one of them changes, it stops until you set it again.
+  - A commit takes the barrack's folder only, session records included. What you staged elsewhere stays staged. Something staged in the barrack, a merge under way, a hook, a signature, a filter or a change younger than two minutes holds it back.
+  - A file that looks like a secret, by name or content, or is larger than 10 MB, stops the whole commit. A push looks through every commit it would send. The file and the rule are named, never the value.
+  - A push is a fast-forward of the one branch, or nothing: no pull, merge, force or tag. The remote must already have the branch, so the first push is yours. A repository with more than this barrack in it needs `--whole-branch`.
+- **`aib git auto schedule install|uninstall|status`**: one launchd job for all barracks, every 5 minutes. `set` never installs it.
+- **`aib git auto status|run|ack`**, with one line of JSON (`--json`) for CommandCenter 2.15.
+- While a WatchTower (0.6 on) task has the folder, nothing is committed. What it left is pushed only after `aib git auto ack`.
+
+### Known limits
+- aib cannot tell whether Claude or Codex is in the middle of something. A half-done change that rests for two minutes may be committed.
+- The search for secrets knows common formats only.
+- A barrack in Desktop or Documents may be closed to a launchd job by macOS.
+
+Design and reasons: `docs/rfcs/v1.20-git-auto.md`.
+
 ## [1.19.1] - 2026-12-30
 
 ### Upgrade

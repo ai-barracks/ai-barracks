@@ -11,6 +11,7 @@
 #   barracks [list|remove|route|refresh]     Manage registered barracks
 #   barracks audit [path] [--json|--request]  What the templates offer that this barrack does not use (1.13)
 #   check run [--session ID] [-- cmd]        Run the check command; aib writes the result to Check (1.14)
+#   git auto <status|set|run|ack|schedule>   Commit and push this barrack at intervals; off until set (1.20)
 #   status                                   Show active sessions and wiki stats
 #   sync [--dry-run] [path]                  Sync templates + protocol to barrack
 #   council [-r N] [-m MODE] [--gemini] "topic"  Run multi-LLM debate council
@@ -18,7 +19,7 @@
 
 set -euo pipefail
 
-AIB_VERSION="1.19.1"
+AIB_VERSION="1.20.0"
 # Use BASH_SOURCE[0] so `source bin/aib` works from any cwd
 # (AIB_SOURCE_ONLY=1 source "$AIB_BIN" is used by tests after `cd`).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -120,6 +121,14 @@ else
     cmd_sessions_log() { echo "aib sessions log unavailable: ${_AIB_SESSION_LOG_SH} missing (reinstall aib)" >&2; return 1; }
     _aib_records_locked() { return 1; }
     _aib_records_turn() { "$@"; }
+fi
+# Commit and push at intervals the user chose for a barrack (1.20).
+_AIB_GIT_AUTO_SH="$(dirname "$TEMPLATE_DIR")/scripts/git-auto"
+if [ -f "$_AIB_GIT_AUTO_SH.sh" ] && [ -f "$_AIB_GIT_AUTO_SH-run.sh" ] && [ -f "$_AIB_GIT_AUTO_SH-schedule.sh" ]; then
+    source "$_AIB_GIT_AUTO_SH.sh"; source "$_AIB_GIT_AUTO_SH-run.sh"; source "$_AIB_GIT_AUTO_SH-schedule.sh"
+else
+    cmd_git_auto() { echo "aib git auto unavailable: ${_AIB_GIT_AUTO_SH}*.sh missing (reinstall aib)" >&2; return 1; }
+    _ga_forget() { return 0; }
 fi
 # Marked lines of the records as items: waiting, changed, unconfirmed (aib 1.17, experiment).
 _AIB_ITEMS_SH="$(dirname "$TEMPLATE_DIR")/scripts/items.sh"
@@ -372,6 +381,8 @@ _aib_registry_edit() {
 unregister_barrack() {
     local path="$1"
     ensure_registry
+    # The permission goes first: a barrack left registered without it does nothing by itself.
+    _ga_forget "$path" || { log_err "Still registered: $path"; return 1; }
     if ! _aib_registry_edit --arg p "$path" '[.[] | select(.path != $p)]'; then
         log_err "Failed to update barracks.json — original preserved"
         return 1
@@ -3817,6 +3828,13 @@ case "${1:-}" in
             *)      log_err "Usage: aib skills <list|doctor|check> [path]"; exit 1 ;;
         esac
         ;;
+    git)
+        shift
+        case "${1:-}" in
+            auto) shift; cmd_git_auto "$@" ;;
+            *)    log_err "Usage: aib git auto <status|set|run|ack|schedule> [args]"; exit 2 ;;
+        esac
+        ;;
     handoff) shift; cmd_handoff "$@" ;;
     recall)  shift; cmd_recall "$@" ;;
     items)   shift; cmd_items "$@" ;;
@@ -3875,6 +3893,8 @@ case "${1:-}" in
         echo "  skills list [path]             List skills with name + description"
         echo "  skills doctor [path]           Validate SKILL.md frontmatter"
         echo "  skills check [path]            Detect W1/W2 drift (used by 'aib start')"
+        echo "  git auto set [--commit <every|off>] [--push <every|off>]  Commit and push this barrack at intervals; both off until set"
+        echo "  git auto status | schedule install  What it did and why it stopped | the one launchd job that runs it"
         echo "  handoff <id> [--query T] [--json] [--write]  Summary + related evidence for continuing a session"
         echo "  items [--all] [--json]        What waits for you, what changed, what is unconfirmed (marked lines; experiment)"
         echo "  usage [--days N] [--all] [--json]  Tokens used here: is the cache working, per model/day, main and subagents"
