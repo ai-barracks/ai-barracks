@@ -69,7 +69,8 @@ grep -qF -- '- [HH:MM] deepen: <원래 요청 요지> → <다시 쓴 요청 요
 grep -qF -- '- [HH:MM] deepen 효과: <무엇이 달라졌나>' "$D" || fail "deepen E5 effect line"
 pass "deepen body"
 
-grep -q '선택 전.*위임하지 않는다' "$D" || fail "deepen may delegate before the user picks"
-grep -q '시작 지시.*\[AIB PARALLEL\].*인용문.*제외' "$D" || fail "deepen treats quoted parallel instructions as opt-in"
-grep -q '선택 직후.*고른 범위.*서브에이전트.*동시에.*다시 묻지 않는다' "$D" || fail "deepen lacks delegation after the pick"
+# Both rules must be inside the opt-in list, not unconditional skill steps.
+parallel=$(grep -A2 '^- 세션 시작 지시.*\[AIB PARALLEL\].*경우에만.*인용문.*제외' "$D" | grep '^  - ')
+grep -q '선택 전.*위임하지 않는다' <<<"$parallel" || fail "deepen: missing opt-in wait before the pick"
+grep -q '선택 직후.*고른 범위.*서브에이전트.*동시에.*다시 묻지 않는다' <<<"$parallel" || fail "deepen: missing opt-in delegation after the pick"
 pass "deepen distinguishes the session's parallel request from the skill itself"
