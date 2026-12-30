@@ -17,7 +17,7 @@ cat > "$TMP/bin/claude" <<'SH'
 [ -z "${FAKE_FAIL:-}" ] || { echo boom >&2; exit 2; }
 text="Claude stub provides a thorough valid response with sufficient words exceeding the twenty word minimum threshold so council response validation succeeds in this test run."
 case "$*" in *"합의 정도를"*) text='{"score": 90, "summary": "ok"}' ;; *"<record>"*) text='{"verdict":"met","summary":"SECRET","gaps":[]}' ;; esac
-jq -cn --arg r "$text" '{type:"result",subtype:"success",is_error:false,result:$r,modelUsage:{"claude-t":{}},
+jq -cn --arg r "$text" '{type:"result",subtype:"success",is_error:false,result:$r,modelUsage:{"claude-a":{inputTokens:3,outputTokens:1},"claude-t":{inputTokens:5,outputTokens:7,cacheReadInputTokens:11}},
   usage:{input_tokens:5,output_tokens:7,cache_read_input_tokens:11,cache_creation_input_tokens:30,cache_creation:{ephemeral_5m_input_tokens:10,ephemeral_1h_input_tokens:20}}}'
 SH
 cat > "$TMP/bin/codex" <<'SH'
@@ -64,6 +64,7 @@ chmod 000 "$T"; "$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -e '.sc
 req n 30 0 0 | jq -c '.message.usage.cache_creation_input_tokens = 0 | .message.usage.cache_creation = null' > "$TMP/n"; cp "$T" "$TMP/t"; cat "$TMP/n" >> "$T"
 [ "$("$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -r .conversation.cache)" = unknown ] || fail "a request without a cache takes over the lifetime of an older one"; cp "$TMP/t" "$T"
 req d 60 200000 0 >> "$T"; [ "$("$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -r .conversation.cache)" = warm ] || fail "warm"
+cp "$T" "$TMP/t"; req m 60 200000 50 >> "$T"; [ "$("$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -r .conversation.cache)" = unknown ] || fail "two lifetimes in one request"; cp "$TMP/t" "$T"
 jq -cn '{type:"system",subtype:"compact_boundary"}' >> "$T"; [ "$("$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -c .conversation)" = null ] || fail "the size from before a compaction"
 rm "$T"; "$AIB" handoff "$SID" --query '' --json 2>/dev/null | jq -e '.conversation == null and .schema == 1' >/dev/null || fail "no transcript"
 pass "the handoff preview says how large and how old the conversation is; the next agent is not told"
@@ -84,6 +85,13 @@ AIB_USAGE_DIR="$TMP/u2" "$AIB" usage --import "$E" >/dev/null 2>&1; [ "$(total "
 jq -c 'if .key | startswith("calls/") then . else .size += 100 | .rows[0].requests = 30 end' "$E" > "$TMP/longer.jsonl"
 AIB_USAGE_DIR="$TMP/u2" "$AIB" usage --import "$TMP/longer.jsonl" >/dev/null 2>&1; AIB_USAGE_DIR="$TMP/u2" "$AIB" usage --import "$E" >/dev/null 2>&1
 [ "$(total "$TMP/u2" | jq '[.[0][] | select(.who == "main") | .requests] | add')" = 30 ] || fail "a longer record is not taken: $(total "$TMP/u2")"
+cat "$TMP/longer.jsonl" "$E" > "$TMP/both.jsonl"; AIB_USAGE_DIR="$TMP/u5" "$AIB" usage --import "$TMP/both.jsonl" >/dev/null 2>&1
+[ "$(total "$TMP/u5")" = "$(total "$TMP/u2")" ] || fail "of two records in one file the shorter won"
+# The copy never loses: not to a shorter record here, not when it cannot be read.
+cp "$E" "$TMP/keep"; cp "$TMP/longer.jsonl" "$E"; "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1; jq -se 'any(.[]; .rows[0].requests == 30)' "$E" >/dev/null || fail "a longer record in the copy is replaced"
+chmod 000 "$E"; "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1 && fail "a copy that cannot be read is replaced"; chmod 600 "$E"; cmp -s "$E" "$TMP/longer.jsonl" || [ "$(jq -s length "$E")" = "$(jq -s length "$TMP/longer.jsonl")" ] || fail "the unreadable copy changed"; cp "$TMP/keep" "$E"
+[ "$(ls -A "$TMP/out dir" | wc -l | tr -d ' ')" = 1 ] || fail "left a temporary file"
+(cd "$TMP" && CDPATH="$TMP" "$AIB" usage --export "out dir" >/dev/null 2>&1) || fail "CDPATH"
 # A record that is damaged or gone here stays in the copy.
 n="$(wc -l < "$E")"; r="$(find "$AIB_USAGE_DIR/claude" -name '*.json' | grep calls | head -1)"; cp "$r" "$TMP/r"; printf '{"schema":1,"cli' > "$r"
 "$AIB" usage --export "$TMP/out dir" >/dev/null 2>&1; [ "$(wc -l < "$E")" = "$n" ] || fail "a damaged record is lost from the copy"

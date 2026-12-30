@@ -23,7 +23,8 @@ jq -nRc -L "$here" --arg client "$client" --arg kind "$kind" --arg asked "$model
     [inputs | fromjson? | select(type == "object")] as $all
     | (if $client == "claude" then
          ([$all[] | select(.type == "result")] | last | obj) as $r | ($r.usage | obj) as $u | ($u.cache_creation | obj) as $c
-         | {model: ($r.modelUsage | obj | keys | first), in: ($u.input_tokens | num), w: ($u.cache_creation_input_tokens | num), read: ($u.cache_read_input_tokens | num),
+         | {model: ($r.modelUsage | obj | to_entries   # a helper may be there too: the one that did the most
+              | max_by(.value | obj | (.inputTokens | num) + (.outputTokens | num) + (.cacheReadInputTokens | num) + (.cacheCreationInputTokens | num)) | .key?), in: ($u.input_tokens | num), w: ($u.cache_creation_input_tokens | num), read: ($u.cache_read_input_tokens | num),
             w5: ($c.ephemeral_5m_input_tokens | num), w1: ($c.ephemeral_1h_input_tokens | num), out: ($u.output_tokens | num)}
        else
          [$all[] | select(.type == "turn.completed") | .usage | obj] as $u | def s(f): [$u[] | f | num] | add // 0;

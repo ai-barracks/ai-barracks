@@ -331,5 +331,5 @@ cmd_handoff() {
     # snapshot, so not in the file the next agent reads.
     conv=null; if declare -F _aib_usage_conversation >/dev/null; then conv="$(_aib_usage_conversation "$sid")" && [ -n "$conv" ] || conv=null; fi
     if [ "$json" = 1 ]; then jq -c --argjson c "$conv" 'del(.source_sha) + (if $c == null then {} else {conversation: ($c | with_entries(select(.value != null)))} end)' <<<"$snap"
-    else _handoff_print_preview "$snap"; [ "$conv" = null ] || jq -r "$_AIB_USAGE_CONVERSATION_TEXT" <<<"$conv"; fi
+    else _handoff_print_preview "$snap" || return $?; [ "$conv" = null ] || jq -r "$_AIB_USAGE_CONVERSATION_TEXT" <<<"$conv"; fi
 }

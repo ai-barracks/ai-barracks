@@ -159,8 +159,8 @@ _aib_usage_copy() {
         _aib_usage_import "$from" || { log_err "aib usage: could not write the records"; return 1; }
     fi
     [ -n "$to" ] || return 0
-    if [ "$to" = off ]; then rm -f "$AIB_USAGE_DIR/.export"; echo "자동 내보내기를 껐습니다. 이미 내보낸 파일은 그대로 있습니다."; return 0; fi
-    to="$(cd "$to" 2>/dev/null && pwd)" || { log_err "No such folder: $1"; return 1; }
+    if [ "$to" = off ]; then rm -f "$AIB_USAGE_DIR/.export" || return 1; echo "자동 내보내기를 껐습니다. 이미 내보낸 파일은 그대로 있습니다."; return 0; fi
+    to="$(CDPATH='' cd -- "$to" 2>/dev/null && pwd)" || { log_err "No such folder: $1"; return 1; }
     _aib_usage_collect 4 /dev/null && file="$(_aib_usage_export "$to")" || { log_err "aib usage: could not write into $to"; return 1; }
     echo "내보냄: $file"
     echo "숫자와 모델 이름, 작업 폴더 경로가 들어 있습니다. 대화 내용은 없습니다."

@@ -8,15 +8,16 @@ _AIB_USAGE_TAIL=8388608   # how much of the end of a transcript is read for its 
 # random number: a computer's name is often a person's. What the copy has and this machine
 # has not (deleted, or damaged since) stays in it.
 _aib_usage_export() {
-    local to="$1" id="" tmp
+    local to="$1" id="" tmp old=/dev/null
     [ -d "$to" ] && [ -w "$to" ] || return 1
     if [ -f "$AIB_USAGE_DIR/.machine" ]; then read -r id < "$AIB_USAGE_DIR/.machine" || true; fi
     if ! [[ "$id" =~ ^[0-9a-f]{12}$ ]]; then
         id="$(od -An -N6 -tx1 /dev/urandom | tr -d ' \n')"; (umask 077; rm -f "$AIB_USAGE_DIR/.machine"; echo "$id" > "$AIB_USAGE_DIR/.machine") || return 1
     fi
+    if [ -e "$to/aib-usage-$id.jsonl" ]; then old="$to/aib-usage-$id.jsonl"; cat "$old" >/dev/null 2>&1 || return 1; fi
     tmp="$(mktemp "$to/.aib-usage.XXXXXX" 2>/dev/null)" || return 1
-    if { _aib_usage_records; echo; cat "$to/aib-usage-$id.jsonl" 2>/dev/null || true; } | jq -nRc 'reduce (inputs | fromjson? | select(type == "object" and .schema == 1)) as $r ({};
-            "\($r.client)/\($r.key)" as $k | if has($k) then . else .[$k] = $r end) | .[]' > "$tmp" 2>/dev/null && mv -f "$tmp" "$to/aib-usage-$id.jsonl"; then
+    if { _aib_usage_records; echo; cat "$old"; } | jq -nRc 'reduce (inputs | fromjson? | select(type == "object" and .schema == 1)) as $r ({};
+            "\($r.client)/\($r.key)" as $k | if .[$k] != null and (.[$k].size // 0) >= ($r.size // 0) then . else .[$k] = $r end) | .[]' > "$tmp" 2>/dev/null && mv -f "$tmp" "$to/aib-usage-$id.jsonl"; then
         printf '%s\n' "$to/aib-usage-$id.jsonl"
     else rm -f "$tmp"; return 1; fi
 }
@@ -46,10 +47,11 @@ _aib_usage_import() {
 
 # _aib_usage_import_list <file>: "<client>/<key>\t<record>" to write, "-" for one that is here.
 _aib_usage_import_list() {
-    jq -Rr -L "$_AIB_USAGE_SCRIPTS" --slurpfile have <(_aib_usage_records | jq -Rc 'fromjson? | select(type == "object" and .schema == 1) | {("\(.client)/\(.key)"): .size}' | jq -sc 'add // {}') 'include "usage-common";
-        fromjson? | select(type == "object" and .schema == 1 and (.client == "claude" or .client == "codex") and (.rows | type) == "array")
+    jq -nRr -L "$_AIB_USAGE_SCRIPTS" --slurpfile have <(_aib_usage_records | jq -Rc 'fromjson? | select(type == "object" and .schema == 1) | {("\(.client)/\(.key)"): .size}' | jq -sc 'add // {}') 'include "usage-common";
+        reduce (inputs | fromjson? | select(type == "object" and .schema == 1 and (.client == "claude" or .client == "codex") and (.rows | type) == "array")
         | select((.key | type) == "string" and (.key | test("[[:cntrl:]\\\\]") | not) and (.key | length) < 400
-                 and all(.key | split("/")[]; . != "" and (startswith(".") | not)))
+                 and all(.key | split("/")[]; . != "" and (startswith(".") | not)))) as $r ({};
+            "\($r.client)/\($r.key)" as $k | if .[$k] != null and (.[$k].size | num) >= ($r.size | num) then . else .[$k] = $r end) | .[]
         | $have[0]["\(.client)/\(.key)"] as $size | if $size != null and ($size | num) >= (.size | num) then "-" else "\(.client)/\(.key)\t" + ({schema: 1, client, key, size: (.size | num), mtime: (.mtime | tostring | if test("^[0-9.]+$") then . else "0" end), cwd: (.cwd | text),
             rows: [.rows[] | select(type == "object") | with_entries(select((.key | test("^[a-z0-9_]{1,24}$")) and (.value | type) == "number" and .value >= 0)) + {day: (if (.day | text // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$") then .day else "unknown" end),
                 who: (.who as $w | if any("sub", "verify", "council"; . == $w) then $w else "main" end), model: (.model | ident)}]} | tojson) end' < "$1" 2>/dev/null
@@ -61,7 +63,7 @@ _aib_usage_conversation() {
     local sid="$1" conv f="" src="" out
     conv="$(jq -r '.conversation // empty' "sessions/.live/$sid.status" 2>/dev/null)" || conv=""
     if [ -z "$conv" ] && [ -d "${AIB_ARCHIVE_DIR:-/nonexistent}/.state" ]; then
-        f="$(grep -lwF -- "$sid" "$AIB_ARCHIVE_DIR/.state/"* 2>/dev/null)" || f=""
+        f="$(grep -lwF -- "$sid" "$AIB_ARCHIVE_DIR/.state/"* 2>/dev/null </dev/null)" || f=""
         case "$f" in ""|*$'\n'*) ;; *) conv="${f##*/}" ;; esac
     fi
     [[ "$conv" =~ ^[0-9a-fA-F-]{36}$ ]] || { echo null; return 0; }
@@ -74,7 +76,8 @@ _aib_usage_conversation() {
                 elif $r.type == "assistant" and ($r.message | type) == "object" and $r.message.model != "<synthetic>" then
                     ($r.message.usage | obj) as $u | ($u.cache_creation | obj) as $c
                     | (($u.input_tokens | num) + ($u.cache_read_input_tokens | num) + ($u.cache_creation_input_tokens | num)) as $ctx
-                    | if $ctx == 0 then . else {context: $ctx, t: ($r.timestamp | epoch), ttl: (if ($c.ephemeral_1h_input_tokens | num) > 0 then 3600
+                    | if $ctx == 0 then . else {context: $ctx, t: ($r.timestamp | epoch), ttl: (if ($c.ephemeral_1h_input_tokens | num) > 0 and ($c.ephemeral_5m_input_tokens | num) > 0 then null   # both: which part is gone is not known
+                        elif ($c.ephemeral_1h_input_tokens | num) > 0 then 3600
                         elif ($c.ephemeral_5m_input_tokens | num) > 0 then 300
                         elif ($u.cache_read_input_tokens | num) > 0 then .ttl else null end)} end
                 else . end)
