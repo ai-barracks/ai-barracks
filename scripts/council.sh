@@ -45,6 +45,8 @@ TIMEOUT_CLAUDE=""
 TIMEOUT_CODEX=""
 GRACE_PERIOD=0
 DISABLED_AGENTS=()
+# Codex 전문가 식별자. 구 gemini 키가 남은 세션을 재개하면 당시 이름(C)을 유지한다.
+CODEX_EXPERT="B"
 
 # Claude Code 내부 실행 감지.
 # 기본은 Claude CLI를 별도 `claude -p` 프로세스로 참여시킨다.
@@ -329,6 +331,10 @@ resume_session() {
     TIMEOUT=$(jq -r '.config.timeout' "${SESSION_DIR}/manifest.json")
     USE_CLAUDE=$(jq -r '.config.agents.claude.enabled' "${SESSION_DIR}/manifest.json")
     USE_CODEX=$(jq -r '.config.agents.codex.enabled' "${SESSION_DIR}/manifest.json")
+    # 구 세션은 Gemini가 B, Codex가 C였다: 이전 라운드와 같은 이름으로 이어 간다.
+    if [[ "$(jq -r '(.config.agents // {}) | has("gemini")' "${SESSION_DIR}/manifest.json")" == true ]]; then
+        CODEX_EXPERT="C"
+    fi
 
     local completed_round
     completed_round=$(jq -r '.current_round' "${SESSION_DIR}/manifest.json")
@@ -767,7 +773,7 @@ build_synthesis_prompt() {
     local agent_count=$ACTIVE_COUNT
     local agent_names=""
     $USE_CLAUDE && agent_names+="전문가 A — $(agent_label claude), "
-    $USE_CODEX && agent_names+="전문가 B — $(agent_label codex), "
+    $USE_CODEX && agent_names+="전문가 ${CODEX_EXPERT} — $(agent_label codex), "
     agent_names="${agent_names%, }"
 
     cat <<EOF
@@ -802,7 +808,7 @@ $(cat "${SESSION_DIR}/r${round}_claude.md")
     fi
     if $USE_CODEX && [[ -f "${SESSION_DIR}/r${round}_codex.md" ]] && validate_response "${SESSION_DIR}/r${round}_codex.md"; then
         opinions+="
-### 전문가 B — $(agent_label codex)
+### 전문가 ${CODEX_EXPERT} — $(agent_label codex)
 $(cat "${SESSION_DIR}/r${round}_codex.md")
 "
     fi
@@ -1245,6 +1251,11 @@ $(collect_previous_opinions "$r")
             log_ok "종합 완료"
         else
             log_warn "Claude 종합 실패 — Codex로 대체"
+            # Codex가 같은 경로를 쓰므로 Claude 실패 진단(.stderr, .raw.json 등)을 따로 보존한다.
+            local claude_failed="${SESSION_DIR}/final_synthesis.claude-failed.md" sfx
+            for sfx in "" .stderr .raw.json .partial .meta .tokens.json; do
+                [[ ! -e "${final_file}${sfx}" ]] || mv -f "${final_file}${sfx}" "${claude_failed}${sfx}"
+            done
             if $USE_CODEX && call_codex "$synthesis_prompt" "$final_file"; then
                 log_ok "종합 완료 (Codex 대체)"
             else
