@@ -20,7 +20,7 @@ aib git auto schedule install             # once per Mac: without it nothing run
   - A push is a fast-forward of the one branch, or nothing: no pull, merge, force or tag. The remote must already have the branch, so the first push is yours. A repository with more than this barrack in it needs `--whole-branch`.
 - **`aib git auto schedule install|uninstall|status`**: one launchd job for all barracks, every 5 minutes. `set` never installs it.
 - **`aib git auto status|run|ack`**, with one line of JSON (`--json`) for CommandCenter 2.15.
-- While a WatchTower (0.5 on) task has the folder, nothing is committed. What it left is pushed only after `aib git auto ack`.
+- While a WatchTower (0.6 on) task has the folder, nothing is committed. What it left is pushed only after `aib git auto ack`.
 
 ### Known limits
 - aib cannot tell whether Claude or Codex is in the middle of something. A half-done change that rests for two minutes may be committed.

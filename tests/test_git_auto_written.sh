@@ -4,6 +4,7 @@ source "$(dirname "$0")/lib/git_auto.sh"
 barrack busy; D="$TMP/busy"; auto set "$D" --commit 15m >/dev/null 2>&1; G="$HOME/.aib/git-auto"
 
 # --- 9. written down, and tried again ---
+auto run "$D" --commit >/dev/null 2>&1 || fail "run"
 chmod 500 "$G/state"; out="$(auto run "$D" --commit --json 2>/dev/null)" && fail "a result that was not written down is a success"; chmod 700 "$G/state"
 [ "$(jq -r .error <<<"$out")" = settings ] || fail "record: $out"
 printf broken > "$TMP/new"; echo keep > "$TMP/index"; mkdir "$TMP/dir"
