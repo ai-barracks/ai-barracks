@@ -19,13 +19,13 @@ reduce (inputs | fromjson? | select(type == "object")) as $r ({cwd: null, n: 0, 
         | if .msg[$id] == null then
             .n += 1
             | .msg[$id] = {n: .n, agent: $agent, who: (if $side then "sub" else "main" end), model: ($r.message.model | ident),
-                           t: ($r.timestamp | epoch), compact: (.compact[$agent] // false), u: $u}
+                           t: ($r.timestamp | epoch), compact: (.compact[$agent] // false), u: $u, out: $u.out}
             | .compact[$agent] = false
-          else ([$u.out, .msg[$id].u.out] | max) as $out
-            | (if ($u | full) > (.msg[$id].u | full) then .msg[$id].u = $u else . end) | .msg[$id].u.out = $out end
+          else .msg[$id].out = ([$u.out, .msg[$id].out] | max)
+            | if ($u | full) > (.msg[$id].u | full) then .msg[$id].u = $u else . end end
       else . end)
 | reduce (.msg | to_entries | map(.value) | sort_by(.n)[]) as $m ({cwd, st: {}, compact: {}, rows: {}};
-    $m.u as $u | ($u.in + $u.w + $u.read) as $ctx | "\($m.t | day)\t\($m.who)\t\($m.model)" as $k
+    ($m.u + {out: $m.out}) as $u | ($u.in + $u.w + $u.read) as $ctx | "\($m.t | day)\t\($m.who)\t\($m.model)" as $k
     | .compact[$m.agent] = (.compact[$m.agent] or $m.compact)
     | if $ctx == 0 then bump($k; {requests: 1, no_usage: 1, output: $u.out})
       else

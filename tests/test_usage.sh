@@ -119,6 +119,8 @@ claude st1 10T07:30:00 5 500 24500 1 1h "$TMP/b" shared > "$P/66666666-5555-4111
 usage | jq -e '.undated == 2 and ([.rows[] | select(.model == "undated")] == []) and ([.notices[].id] | index("undated")) != null' >/dev/null || fail "requests without a usable date: $(usage | jq -c '[.undated, .notices]')"
 { claude half 10T07:50:00 7000 0 0 0 none "$TMP/b" half; claude half 10T07:50:01 0 0 0 9 none "$TMP/b" half; } > "$P/66666666-7777-4111-8111-111111111111.jsonl"
 [ "$(row half '.[0] | [.requests, .input, .output, .no_usage]')" = '[1,7000,9,0]' ] || fail "input in one line, output in the next: $(row half .)"
+{ claude tri 10T07:50:10 5 5000 0 0 none "$TMP/b" three; claude tri 10T07:50:11 0 0 0 9 none "$TMP/b" three; claude tri 10T07:50:12 5 5000 0 9 5m "$TMP/b" three; } > "$P/66666666-aaaa-4111-8111-111111111111.jsonl"
+[ "$(row three '.[0] | [.requests, .write_5m, .write_unknown, .output]')" = '[1,5000,0,9]' ] || fail "the lifetime came with the last line: $(row three .)"
 # the lifetime belongs to the model that wrote; a clock that was wrong once does not count for the rest
 { claude tt1 10T07:51:00 5 5000 0 1 5m "$TMP/b" writer; claude tt2 10T07:52:00 6000 0 0 1 none "$TMP/b" 'plain[1m]'; claude tt3 10T08:02:00 6000 0 0 1 none "$TMP/b" 'plain[1m]'; } > "$P/66666666-8888-4111-8111-111111111111.jsonl"
 [ "$(row 'plain[1m]' '.[0] | [.switch_n, .gap_5m_n, .idle_n]')" = '[1,1,0]' ] || fail "lifetime of another model: $(row 'plain[1m]' .)"
@@ -204,7 +206,9 @@ date -v-1d +%F > "$AIB_USAGE_DIR/.last" 2>/dev/null || date -d yesterday +%F > "
 find "$AIB_USAGE_DIR" -name '*.json' -delete; touch -t 202001010000 "$AIB_USAGE_DIR/.last"; hook >/dev/null; [ "$(kept)" = 0 ] || fail "collected twice on one day (old mark)"
 # a settings file that cannot be read may say off
 rm -rf "$AIB_USAGE_DIR"; echo '{"usage":"off",' > "$TMP/broken.json"; AIB_DEFAULTS="$TMP/broken.json" hook >/dev/null || fail "start with a broken defaults.json"
+ln -s "$TMP/nowhere" "$TMP/dangling.json"; AIB_DEFAULTS="$TMP/dangling.json" hook >/dev/null || fail "start with a dangling defaults.json"
 [ ! -e "$AIB_USAGE_DIR" ] || fail "collected although defaults.json cannot be read"; mkdir -p "$AIB_USAGE_DIR"
+mkfifo "$TMP/pipe.json"; AIB_DEFAULTS="$TMP/pipe.json" perl -e 'alarm 20; exec @ARGV' /bin/bash -c "cd '$TMP/b' && AIB_USAGE_SYNC=1 '$AIB' hook start claude </dev/null >/dev/null 2>&1" || fail "a pipe in place of defaults.json stops the start"
 # the mark of the last run is a file of ours, or it is not touched and nothing waits for it
 echo precious > "$TMP/victim"; touch -t 202001010000 "$TMP/victim"; rm -f "$AIB_USAGE_DIR/.last"; ln -s "$TMP/victim" "$AIB_USAGE_DIR/.last"
 hook >/dev/null || fail "hook with a linked mark"; [ "$(cat "$TMP/victim")" = precious ] || fail "wrote through a link"

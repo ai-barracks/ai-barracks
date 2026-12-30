@@ -65,7 +65,7 @@ _aib_usage_daily() {
     case "${AIB_USAGE:-}" in
         off|0|false) return 0 ;;
         on|1|true) ;;
-        *) f="$(_aib_defaults_file 2>/dev/null)" && { [ ! -e "$f" ] || jq -e 'type == "object"' "$f" >/dev/null 2>&1; } || return 0
+        *) f="$(_aib_defaults_file 2>/dev/null)" && { [ ! -e "$f" ] && [ ! -L "$f" ] || { [ -f "$f" ] && jq -e 'type == "object"' "$f" >/dev/null 2>&1; }; } || return 0
            [ "$(_aib_default usage 2>/dev/null)" = on ] || return 0 ;;   # a switch that cannot be read may say off
     esac
     command -v jq >/dev/null 2>&1 || return 0
