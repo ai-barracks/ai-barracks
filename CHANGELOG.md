@@ -1,6 +1,15 @@
 # Changelog
 
-## [Unreleased]
+## [1.21.0] - 2026-12-30
+
+The usage records can live outside the machine, and they now cover the calls that leave no transcript.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib usage --export ~/some-folder --daily  # optional: a copy in a folder you chose, once a day
+```
 
 ### Added
 - **`aib usage --export <folder> [--daily]`** keeps a copy of the usage records in a folder of your choice, as one file per machine. `--daily` writes it again once a day from a session start, and `--export off` stops that. **`aib usage --import <file>`** brings the records back, for example on a new Mac. A record that is there already is replaced only by a longer one of the same conversation, so nothing counts twice. A record that is gone or damaged here stays in the copy. The file holds numbers, model names and folder paths, no text.
