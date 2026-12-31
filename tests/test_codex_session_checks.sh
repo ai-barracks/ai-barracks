@@ -7,6 +7,7 @@
 # ended sessions nobody checked, and Codex's SessionStart carries the same
 # remediation as Claude's.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 fail() { echo "FAIL: $1"; exit 1; }
 pass() { echo "PASS: $1"; }

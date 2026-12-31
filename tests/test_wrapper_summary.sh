@@ -6,6 +6,7 @@
 # It was unreachable until v1.5.0 fixed the `aib start` wrapper's EXIT trap, which made
 # it run on every Gemini/Codex wrapper exit (CC launches agents through `aib start`).
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

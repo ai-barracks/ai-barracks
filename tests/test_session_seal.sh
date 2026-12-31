@@ -5,6 +5,7 @@
 # automatically, so resuming or re-ending a session cannot launder an unapproved
 # change. Not a security boundary — a writer replacing both file and seal is unseen.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

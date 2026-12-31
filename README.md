@@ -1081,6 +1081,6 @@ Native payload의 session ID로 routing하므로 같은 app-server PID의 대화
 
 ### Verification
 
-`bash tests/run.sh`는 격리 HOME·가짜 provider/credential CLI로 회귀 계약을 검사합니다. 실제 계정·모델 품질·사용량 reset을 증명하는 live eval은 아닙니다. CLI 플래그가 지원되지 않으면 isolated Council은 실패하며 권한 우회 fallback은 없습니다.
+`bash tests/run.sh`는 격리 HOME·가짜 provider/credential CLI로 회귀 계약을 검사합니다. 테스트 파일은 하나씩 따로 돌려도 `~/.aib/usage`에 쓰지 않으며, 쓰는 파일이 있으면 `run.sh`가 실패합니다. 실제 계정·모델 품질·사용량 reset을 증명하는 live eval은 아닙니다. CLI 플래그가 지원되지 않으면 isolated Council은 실패하며 권한 우회 fallback은 없습니다.
 
 2026-10-01 후속 검증에서는 실제 설치된 v1.4.0 CLI의 `version`, 격리 HOME의 `init`, `sync --dry-run <path>` 파일 hash 불변, Codex hook definition 설치를 확인했습니다. Hook 설치는 project trust나 `/hooks` 승인을 대신하지 않으며 실제 모델을 호출하지 않았습니다. [v1.4.0 릴리즈 노트](https://github.com/ai-barracks/ai-barracks/releases/tag/v1.4.0)와 [CC native UI 검증 기록](https://github.com/ai-barracks/ai-barracks-cc/blob/v1/docs/release-validation-1.5.md)을 함께 참고하세요.

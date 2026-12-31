@@ -3,6 +3,7 @@
 # subagent's own compaction, with the same conversation id. The session file, its row
 # and the PID map must stay with the running session.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; FAILED=1; }

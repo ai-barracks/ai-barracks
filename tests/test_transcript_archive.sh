@@ -4,6 +4,7 @@
 # The SessionEnd hook only records intent (it is killed after ~0.9s); a worker copies,
 # verifies and digests under a per-uuid lock. AIB_ARCHIVE_SYNC=1 runs the worker inline.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

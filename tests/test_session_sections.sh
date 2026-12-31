@@ -9,6 +9,7 @@
 # session had extractions, decisions counted 0, and unresolved Blockers were
 # never carried over or recorded (wiki aib-growth-check-bsd-sed-bug).
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

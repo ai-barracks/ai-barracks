@@ -3,6 +3,7 @@
 # SESSIONS.md and sessions/ in ~/Develop/ai-barracks and other plain repos).
 # A barrack is a folder with agent.yaml, or one in the aib registry.
 set -euo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 AIB="$ROOT/bin/aib"
 TMP="$(mktemp -d)"; trap 'kill "${HOLDER:-0}" 2>/dev/null; rm -rf "$TMP"' EXIT

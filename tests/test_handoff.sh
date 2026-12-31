@@ -2,6 +2,7 @@
 # aib handoff: summary of a session + related evidence from the same barrack,
 # previewed (snapshot) and then written to sessions/.handoff/ for the next agent.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

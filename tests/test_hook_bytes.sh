@@ -3,6 +3,7 @@
 # (sessions/.live/hook-start.bytes), and `aib context budget` shows it as hook_bytes. The
 # measuring must never change that text or stop a session from starting.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 AIB="$(cd "$(dirname "$0")/.." && pwd)/bin/aib"
 fail() { echo "FAIL: $1"; FAILED=1; }
 pass() { echo "PASS: $1"; }

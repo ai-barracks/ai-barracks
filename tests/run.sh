@@ -15,10 +15,13 @@ export AIB_CLAUDE_SETTINGS="$TMP/home/claude-settings.json"
 # No test reaches GitHub: aib update/doctor see "offline". The daily update
 # notice stays off (test_aib_update_notice.sh turns it on for itself).
 export AIB_LATEST_URL="http://127.0.0.1:9/offline" AIB_NO_UPDATE_CHECK=1
-# Nor does a session start collect token totals in the background (test_usage.sh does).
-export AIB_USAGE=off
+# Usage records are not turned off here: a test file must do that itself (AIB_USAGE=off, or a HOME or
+# AIB_USAGE_DIR of its own), because run alone it has nothing between it and the real ~/.aib/usage.
+# One that leaves records in this HOME fails below.
+unset AIB_USAGE AIB_USAGE_DIR AIB_DEFAULTS
 for test in "$ROOT"/tests/*.sh; do
     [ "$(basename "$test")" = run.sh ] && continue
     echo "=== $(basename "$test") ==="
     /bin/bash "$test"
+    [ ! -e "$HOME/.aib/usage" ] || { echo "FAIL: $(basename "$test") writes usage records into its caller's HOME; put 'export AIB_USAGE=off' at its top" >&2; exit 1; }
 done

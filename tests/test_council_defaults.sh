@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 trap 'rm -rf "$TMP"' EXIT
 
 fail() {
