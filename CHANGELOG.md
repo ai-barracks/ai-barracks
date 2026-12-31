@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.23.0] - 2026-12-31
+
+`aib verify` can run on the model and effort you choose, the same ones as `aib council`.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+```
+
+No `aib sync` is needed.
+
+### Added
+- **`aib verify --effort E`**, next to `--model M`. The record in `sessions/.checks/<id>.json` now has `effort` too.
+
+### Changed
+- **Without these options, `aib verify` uses the variables of `aib council`**: `AIB_COUNCIL_CLAUDE_MODEL`/`_EFFORT` when Claude checks, `AIB_COUNCIL_CODEX_MODEL`/`_EFFORT` when Codex does. Neither command reads your saved CLI settings, so a cross-check always ran on the CLI's own default until now. If you have set these variables for council, your cross-checks move to that model. Pass `--model runtime-default --effort runtime-default` for the old behavior. With nothing set, nothing changes.
+- README: put the four variables in `~/.zshenv` to use one model everywhere, also when CommandCenter runs the command.
+
 ## [1.22.1] - 2026-12-31
 
 Fixes only.
