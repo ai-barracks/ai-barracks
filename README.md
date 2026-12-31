@@ -994,7 +994,7 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 📁 Files·Outputs: 에이전트 산출물을 폴더 트리와 Markdown 뷰어로 읽고 편집
 - ✏️ `SOUL.md`/`RULES.md`/`GROWTH.md`/`agent.yaml` 폼 편집 (편집 중 바깥 수정 감지)
 - 📜 History(세션 실록·Continue·터미널 출력 보관), Wiki, Skills, Council, Git
-- 🔄 **Continue 인계 시트**(CC 2.3.0+, aib 1.7.0+): `aib handoff`가 고른 요약·관련 근거를 체크해서 넣고 빼고, 파일을 직접 추가한 뒤 시작 — aib가 더 낮으면 예전 Continue
+- 🔄 **Continue 인계 시트**(CC 2.3.0+, aib 1.7.0+): `aib handoff`가 고른 요약·관련 근거를 체크해서 넣고 빼고, 파일을 직접 추가한 뒤 시작 — aib가 더 낮으면 예전 Continue. CC 2.18.0부터는 쉬고 있는 에이전트의 문맥 크기 옆 "이어받아 새로 시작"에서도 같은 시트를 엽니다
 - 🔍 ⌘K 통합 검색 (세션/위키/규칙) + 배럭 골라서 Sync
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
