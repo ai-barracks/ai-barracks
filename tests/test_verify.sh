@@ -113,6 +113,7 @@ grep -qxE -- '--model|--effort' "$TMP/claude.args" && fail "I: runtime-default l
 rm -f "$TMP/codex.args"
 "$AIB" verify codex-native-1234 --by codex --effort 'high" x="y' >/dev/null 2>&1 && fail "I: an effort that is no single word must be refused"
 AIB_COUNCIL_CODEX_EFFORT='high" x="y' "$AIB" verify codex-native-1234 --by codex >/dev/null 2>&1 && fail "I: …from the environment too"
+AIB_COUNCIL_CODEX_EFFORT=high "$AIB" verify codex-native-1234 --by codex --effort $'\n' >/dev/null 2>&1 && fail "I: a newline alone is no effort (and must not drop the one that is set)"
 [ ! -f "$TMP/codex.args" ] || fail "I: no client should run with a refused effort"
 unset AIB_COUNCIL_CLAUDE_MODEL AIB_COUNCIL_CLAUDE_EFFORT AIB_COUNCIL_CODEX_MODEL AIB_COUNCIL_CODEX_EFFORT
 

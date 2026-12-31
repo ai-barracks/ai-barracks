@@ -104,12 +104,14 @@ _verify_parse() {
 
 # _verify_choice <claude|codex> <MODEL|EFFORT> <asked>: the option, else what council is told to use
 # (AIB_COUNCIL_<CLIENT>_*). The client reads no user config here, so its saved model does not
-# count. Empty, or council's word runtime-default: the CLI's own default.
+# count. Empty, or council's word runtime-default: the CLI's own default. Answers in
+# _VERIFY_CHOICE: "$(…)" would strip a trailing newline before the value is checked.
 _verify_choice() {
     local v="$3" name="AIB_COUNCIL_CLAUDE_$2"
     [ "$1" = claude ] || name="AIB_COUNCIL_CODEX_$2"
     [ -n "$v" ] || v="${!name:-}"
-    [ "$v" = runtime-default ] || printf '%s' "$v"
+    [ "$v" != runtime-default ] || v=""
+    _VERIFY_CHOICE="$v"
 }
 
 cmd_verify() {
@@ -140,8 +142,8 @@ cmd_verify() {
     [ "$status" != active ] || log_warn "$sid is still active — checking the record so far"
     client="$(_aib_header_field "$file" Client 2>/dev/null)" || client=""
     if [ -z "$by" ]; then case "$client" in *[Cc]odex*) by=claude ;; *) by=codex ;; esac; fi
-    model="$(_verify_choice "$by" MODEL "$model")"
-    effort="$(_verify_choice "$by" EFFORT "$effort")"
+    _verify_choice "$by" MODEL "$model"; model="$_VERIFY_CHOICE"
+    _verify_choice "$by" EFFORT "$effort"; effort="$_VERIFY_CHOICE"
     [[ "$effort" =~ ^[a-z]*$ ]] || { log_err "verify: effort must be one word such as high: $effort"; return 1; }
     run="$(_verify_run_read "$sid")"   # before the client starts: it takes minutes
     text="$(_verify_run "$by" "$(_verify_prompt "$(_verify_record "$file" "$run")")" "$model" "$effort" "$tout")" || return 3
