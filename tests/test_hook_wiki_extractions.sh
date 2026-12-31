@@ -14,6 +14,7 @@
 # populated as long as it contains *any* non-blank, non-comment line.
 
 set -euo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"

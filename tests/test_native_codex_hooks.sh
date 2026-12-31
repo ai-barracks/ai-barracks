@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 cd "$TMP"; touch AGENTS.md agent.yaml

@@ -1,5 +1,21 @@
 # Changelog
 
+## [1.22.1] - 2026-12-31
+
+Fixes only.
+
+### Upgrade
+
+```bash
+brew update && brew upgrade ai-barracks   # or: aib update
+aib sync                                  # in each barrack: refreshes the council skill
+```
+
+### Fixed
+- **The README said that a council ends early once the participants agree, without saying when.** It does so only with `-r 3` or more: agreement is checked from round 2, and never after the last round. The default council of 2 rounds always runs both, and its score only decides what the result says about agreement. The behavior has not changed. The README, `aib council --help` and the council skill now say this, and the first lines of a run say whether it can end early.
+- `aib council --consensus N` with fewer than 3 rounds prints one line on stderr: the threshold is used for the final verdict only.
+- **Test runs could leave made-up calls in your own `aib usage` numbers.** This concerns people who work on aib itself. Only `tests/run.sh` turned the usage records off, so a test file run alone, or council.sh tried by hand with the stubs of a test, wrote into the real `~/.aib/usage`. The test files now turn the records off themselves, and `tests/run.sh` fails a file that does not. Records that are already there are not touched.
+
 ## [1.22.0] - 2026-12-31
 
 aib now supports Claude Code and Codex CLI only. Gemini CLI support is gone.

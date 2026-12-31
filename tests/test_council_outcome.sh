@@ -44,3 +44,27 @@ grep -q "합의도 확인 불가" "$TMP/out" || fail "an unreadable score passed
 council '{"score": 10, "reason": "x"}' --consensus 0
 grep -q "합의도 평가 안 함" "$TMP/out" || fail "--consensus 0: $(grep '합의' "$TMP/out")"
 echo "PASS: council says whether it agreed, with the score and the threshold"
+
+# --- 1.22.1: agreement ends a council early only with -r 3 or more, and the texts say so -------------
+# The README promised it without a condition. Round 1 is never scored for it (nobody has read the
+# others yet) and the last round leaves nothing to skip, so the default of 2 rounds never ends early.
+agreed='{"score": 95, "reason": "실질적 합의"}'
+rounds() { sed -n 's/^| Rounds | \([0-9]*\) |$/\1/p' "$TMP/report.md"; }
+council "$agreed" -r 2
+[ "$(rounds)" = 2 ] && ! grep -q "건너뜁니다" "$TMP/err" || fail "2 rounds: ended early after $(rounds)"
+grep -q "라운드: 2 .*조기 종료 없음" "$TMP/err" || fail "2 rounds: the log does not say there is no early end: $(grep '라운드:' "$TMP/err")"
+! grep -q -- "--consensus" "$TMP/err" || fail "a notice about --consensus, which was not given"
+council "$agreed" -r 3 --consensus 90
+[ "$(rounds)" = 2 ] && grep -q "합의 도달 (95/90).*건너뜁니다" "$TMP/err" || fail "3 rounds, 95 of 90: $(rounds) rounds"
+grep -q "라운드: 3 .*2라운드부터 조기 종료" "$TMP/err" || fail "3 rounds: the log does not say when it can end early: $(grep '라운드:' "$TMP/err")"
+! grep -q -- "--consensus" "$TMP/err" || fail "a notice although the threshold can end this council early"
+# A threshold somebody chose that cannot end this council early: one line on stderr, stdout as before.
+council "$agreed" -r 2 --consensus 90
+[ "$(grep -c -- "--consensus 90.*-r 3 이상" "$TMP/err")" = 1 ] && ! grep -q -- "--consensus" "$TMP/out" || fail "no notice for --consensus 90 with 2 rounds"
+council "$agreed" -r 2 --consensus 0
+! grep -q -- "--consensus" "$TMP/err" || fail "a notice for --consensus 0, which asks for no scoring"
+"$ROOT/scripts/council.sh" --help > "$TMP/help" 2>&1 || fail "--help"
+for f in "$TMP/help" "$ROOT/README.md" "$ROOT/templates/skills/council/SKILL.md"; do
+    grep -q '조기 종료.*`\{0,1\}-r 3`\{0,1\} 이상' "$f" || fail "$f does not say that an early end needs -r 3 or more"
+done
+echo "PASS: an early end needs -r 3 or more; the log, --help, README and the skill say so"

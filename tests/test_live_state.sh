@@ -2,6 +2,7 @@
 # Agent liveness: sidecar writer + alive/dead/unknown reconcile + fold + hook event + cleanup_stale matrix.
 # Plan: docs/superpowers/plans/2026-06-01-agent-liveness-aib.md (+ council FINAL integration: lstart, cleanup_stale).
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }

@@ -347,7 +347,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
 ### 영리한 최적화
 
 - **First-done + Grace Period** — 첫 에이전트 완료 후 N초만 대기 후 컷. LLM tail latency 문제 해결.
-- **Consensus-based Early Termination** — LLM-as-judge가 합의도 85+ 점수 산출 시 남은 라운드 skip. 토큰 절약.
+- **Consensus-based Early Termination** — 조기 종료는 `-r 3` 이상에서만 합니다. 라운드 2부터 LLM-as-judge가 합의도를 매기고(라운드마다 호출 한 번 추가), 85 이상이면(`--consensus N`으로 변경, 0은 끔) 남은 라운드를 건너뜁니다. 기본 2라운드는 합의해도 줄지 않으며 점수는 마지막 합의 판정에만 씁니다. `pipeline`은 합의도를 매기지 않습니다.
 - **Session-based Resume** — 중단된 토론을 `--resume <session_id>`로 이어받기.
 - **Claude Code 감지** — `CLAUDECODE=1` 환경에서도 기본적으로 Claude CLI를 별도 `claude -p` 프로세스로 참여시킴. 이전처럼 제외하려면 `AIB_COUNCIL_DISABLE_CLAUDE_IN_CLAUDECODE=1`.
 - **Usage provenance** — Claude terminal JSON / Codex terminal JSONL의 해당 호출 structured usage만 기록하며, 없거나 스키마가 맞지 않으면 unavailable입니다. 다른 Codex 세션의 rollout을 읽거나 사용량을 빌리지 않습니다.
@@ -364,7 +364,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
   "mode": "debate",
   "config": { "rounds": 2, "consensus_threshold": 85, "agents": {...} },
   "rounds_data": [{"round": 1, "agents": {"claude": {"duration_s": 28, "tokens": {...}}}}],
-  "consensus_history": [{"round": 1, "score": 72, "reason": "..."}],
+  "consensus_history": [{"round": 2, "score": 72, "reason": "..."}],
   "final_synthesis": "..."
 }
 ```
@@ -994,7 +994,7 @@ CLI 외에 데스크톱 앱으로도 배럭을 관제할 수 있습니다.
 - 📁 Files·Outputs: 에이전트 산출물을 폴더 트리와 Markdown 뷰어로 읽고 편집
 - ✏️ `SOUL.md`/`RULES.md`/`GROWTH.md`/`agent.yaml` 폼 편집 (편집 중 바깥 수정 감지)
 - 📜 History(세션 실록·Continue·터미널 출력 보관), Wiki, Skills, Council, Git
-- 🔄 **Continue 인계 시트**(CC 2.3.0+, aib 1.7.0+): `aib handoff`가 고른 요약·관련 근거를 체크해서 넣고 빼고, 파일을 직접 추가한 뒤 시작 — aib가 더 낮으면 예전 Continue
+- 🔄 **Continue 인계 시트**(CC 2.3.0+, aib 1.7.0+): `aib handoff`가 고른 요약·관련 근거를 체크해서 넣고 빼고, 파일을 직접 추가한 뒤 시작 — aib가 더 낮으면 예전 Continue. CC 2.18.0부터는 쉬고 있는 에이전트의 문맥 크기 옆 "이어받아 새로 시작"에서도 같은 시트를 엽니다
 - 🔍 ⌘K 통합 검색 (세션/위키/규칙) + 배럭 골라서 Sync
 - 🧹 **정리하고 닫기**(⇧⌘W): 에이전트에게 세션 종료 절차("끝" — Log·Decisions 마무리, Growth Audit, Wiki Extractions)를 시키고, 그 턴이 끝나면 터미널을 닫음(Claude·Codex 모두, CC 2.2.1부터 Codex는 hook이 없어도)
 - ⌨️ 단축키 설정(설정 › 단축키): 키 위치로 동작해 한/영 입력 상태와 무관
@@ -1081,6 +1081,6 @@ Native payload의 session ID로 routing하므로 같은 app-server PID의 대화
 
 ### Verification
 
-`bash tests/run.sh`는 격리 HOME·가짜 provider/credential CLI로 회귀 계약을 검사합니다. 실제 계정·모델 품질·사용량 reset을 증명하는 live eval은 아닙니다. CLI 플래그가 지원되지 않으면 isolated Council은 실패하며 권한 우회 fallback은 없습니다.
+`bash tests/run.sh`는 격리 HOME·가짜 provider/credential CLI로 회귀 계약을 검사합니다. 테스트 파일은 하나씩 따로 돌려도 `~/.aib/usage`에 쓰지 않으며, 쓰는 파일이 있으면 `run.sh`가 실패합니다. 실제 계정·모델 품질·사용량 reset을 증명하는 live eval은 아닙니다. CLI 플래그가 지원되지 않으면 isolated Council은 실패하며 권한 우회 fallback은 없습니다.
 
 2026-10-01 후속 검증에서는 실제 설치된 v1.4.0 CLI의 `version`, 격리 HOME의 `init`, `sync --dry-run <path>` 파일 hash 불변, Codex hook definition 설치를 확인했습니다. Hook 설치는 project trust나 `/hooks` 승인을 대신하지 않으며 실제 모델을 호출하지 않았습니다. [v1.4.0 릴리즈 노트](https://github.com/ai-barracks/ai-barracks/releases/tag/v1.4.0)와 [CC native UI 검증 기록](https://github.com/ai-barracks/ai-barracks-cc/blob/v1/docs/release-validation-1.5.md)을 함께 참고하세요.

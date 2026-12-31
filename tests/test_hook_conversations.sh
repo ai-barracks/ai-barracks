@@ -4,6 +4,7 @@
 # the conversation: events, the end, a compaction and the row cleanup must stay with its
 # own session, in any order, and never guess when the record is missing or unclear.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; FAILED=1; }

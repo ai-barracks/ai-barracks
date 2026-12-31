@@ -7,6 +7,7 @@
 # least one Log entry. A result is any text after "→": 통과, 실패, 생략: 사유,
 # 미실시 — "not done" honestly recorded is not a warning.
 set -uo pipefail
+export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 AIB_BIN="${SCRIPT_DIR}/../bin/aib"
 fail() { echo "FAIL: $1"; exit 1; }
