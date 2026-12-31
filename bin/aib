@@ -3891,7 +3891,7 @@ case "${1:-}" in
         echo "  items [--all] [--json]        What waits for you, what changed, what is unconfirmed (marked lines; experiment)"
         echo "  usage [--days N] [--all] [--json]  Tokens used here: is the cache working, per model/day, main and subagents"
         echo "  recall \"<request>\" [--json]   Records of this barrack that overlap a request (stats: how often cited)"
-        echo "  verify <id> [--by claude|codex] [--json]  The other client checks a session's record against its Done"
+        echo "  verify <id> [--by claude|codex] [--model M] [--effort E] [--json]  The other client checks a session's record against its Done"
         echo "  check run [--session ID] [-- <cmd>]  Run agent.yaml check (or <cmd>); aib writes the result to the session's Check"
         echo "  rules check \"<rule>\" [--json]  Existing RULES bullets that look like a new rule (advisory)"
         echo "  rules candidates [--json]      Corrections given in two sessions: rule candidates"

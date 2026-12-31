@@ -4,6 +4,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TMP="$(mktemp -d)"
 export AIB_USAGE=off   # also when run alone: nothing into the real ~/.aib/usage
+unset AIB_COUNCIL_CLAUDE_MODEL AIB_COUNCIL_CLAUDE_EFFORT AIB_COUNCIL_CODEX_MODEL AIB_COUNCIL_CODEX_EFFORT   # a developer's own settings
 trap 'rm -rf "$TMP"' EXIT
 
 fail() {
