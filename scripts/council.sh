@@ -15,7 +15,7 @@
 #   -o, --output FILE       결과 저장 파일
 #   -v, --verbose           각 라운드 상세 출력
 #   --json                  JSON 형식 출력 (manifest + synthesis)
-#   --consensus N           합의도 임계값 0-100, 0=비활성 (기본: 85)
+#   --consensus N           합의도 임계값 0-100, 0=비활성 (기본: 85). 조기 종료는 -r 3 이상에서만
 #   --resume SESSION_ID     중단된 세션 재개
 #   --no-claude             Claude 제외
 #   --no-codex              Codex 제외
@@ -37,6 +37,7 @@ OUTPUT_FILE=""
 VERBOSE=false
 JSON_OUTPUT=false
 CONSENSUS_THRESHOLD=85
+CONSENSUS_GIVEN=false
 RESUME_SESSION=""
 USE_CLAUDE="${AIB_COUNCIL_USE_CLAUDE:-true}"
 USE_CODEX="${AIB_COUNCIL_USE_CODEX:-true}"
@@ -220,7 +221,8 @@ LLM Council v2 - 멀티라운드 디베이트 시스템
   -o, --output FILE       결과 저장 파일
   -v, --verbose           각 라운드 상세 출력
   --json                  JSON 형식 출력
-  --consensus N           합의도 임계값 (기본: 85, 0=비활성)
+  --consensus N           합의도 임계값 (기본: 85, 0=비활성). 마지막 합의 판정에 쓴다.
+                          조기 종료는 -r 3 이상에서만 한다 (2라운드부터 검사, pipeline 제외)
   --resume SESSION_ID     중단된 세션 재개
   --no-claude             Claude 제외
   --no-codex              Codex 제외
@@ -252,7 +254,7 @@ while [[ $# -gt 0 ]]; do
         -o|--output)         OUTPUT_FILE="$2"; shift 2 ;;
         -v|--verbose)        VERBOSE=true; shift ;;
         --json)              JSON_OUTPUT=true; shift ;;
-        --consensus)         CONSENSUS_THRESHOLD="$2"; shift 2 ;;
+        --consensus)         CONSENSUS_THRESHOLD="$2"; CONSENSUS_GIVEN=true; shift 2 ;;
         --resume)            RESUME_SESSION="$2"; shift 2 ;;
         --no-claude)         USE_CLAUDE=false; shift ;;
         --no-codex)          USE_CODEX=false; shift ;;
@@ -1080,6 +1082,10 @@ print_round_results() {
 
 # ── 모드별 실행 함수 ──────────────────────────────────
 
+# 합의로 마지막 라운드 전에 끝날 수 있는 실행인가. 라운드 1은 서로의 답을 읽기 전이라 검사하지 않고
+# 마지막 라운드는 건너뛸 것이 없으므로, 3라운드 이상이어야 한다.
+can_end_early() { [[ "$MODE" != "pipeline" && $CONSENSUS_THRESHOLD -gt 0 && $ROUNDS -ge 3 ]]; }
+
 run_debate_mode() {
     local start_round="${1:-1}"
 
@@ -1107,7 +1113,7 @@ run_debate_mode() {
         run_parallel_round "$r" "review"
         $VERBOSE && print_round_results "$r"
 
-        # 합의도 검사 (마지막 라운드 제외, threshold > 0)
+        # 합의도 검사 (라운드 1과 마지막 라운드 제외, threshold > 0): can_end_early 참고
         if [[ $CONSENSUS_THRESHOLD -gt 0 ]] && [[ $r -lt $ROUNDS ]]; then
             local consensus_score
             consensus_score=$(score_consensus "$r")
@@ -1151,7 +1157,7 @@ run_adversarial_mode() {
         run_parallel_round "$r" "adversarial" "$devil_agent"
         $VERBOSE && print_round_results "$r"
 
-        # 합의도 검사
+        # 합의도 검사 (라운드 1과 마지막 라운드 제외, threshold > 0): can_end_early 참고
         if [[ $CONSENSUS_THRESHOLD -gt 0 ]] && [[ $r -lt $ROUNDS ]]; then
             local consensus_score
             consensus_score=$(score_consensus "$r")
@@ -1432,7 +1438,10 @@ main() {
     fi
 
     log_info "주제: ${PROMPT}"
-    log_info "모드: ${MODE} | 라운드: ${ROUNDS} | 합의 임계: ${CONSENSUS_THRESHOLD} | 유예: ${GRACE_PERIOD}s"
+    log_info "모드: ${MODE} | 라운드: ${ROUNDS} | 합의 임계: ${CONSENSUS_THRESHOLD} ($(can_end_early && echo '2라운드부터 조기 종료' || echo '조기 종료 없음')) | 유예: ${GRACE_PERIOD}s"
+    if $CONSENSUS_GIVEN && [[ "$MODE" != "pipeline" && $CONSENSUS_THRESHOLD -gt 0 && $ROUNDS -lt 3 ]]; then
+        log_warn "--consensus ${CONSENSUS_THRESHOLD}: ${ROUNDS}라운드에서는 마지막 합의 판정에만 씁니다 (조기 종료는 -r 3 이상)"
+    fi
     log_info "에이전트: $($USE_CLAUDE && echo 'Claude ')$($USE_CODEX && echo 'Codex')"
     if $INSIDE_CLAUDE_CODE; then
         if $USE_CLAUDE; then

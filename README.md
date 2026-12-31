@@ -347,7 +347,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
 ### 영리한 최적화
 
 - **First-done + Grace Period** — 첫 에이전트 완료 후 N초만 대기 후 컷. LLM tail latency 문제 해결.
-- **Consensus-based Early Termination** — LLM-as-judge가 합의도 85+ 점수 산출 시 남은 라운드 skip. 토큰 절약.
+- **Consensus-based Early Termination** — 조기 종료는 `-r 3` 이상에서만 합니다. 라운드 2부터 LLM-as-judge가 합의도를 매기고(라운드마다 호출 한 번 추가), 85 이상이면(`--consensus N`으로 변경, 0은 끔) 남은 라운드를 건너뜁니다. 기본 2라운드는 합의해도 줄지 않으며 점수는 마지막 합의 판정에만 씁니다. `pipeline`은 합의도를 매기지 않습니다.
 - **Session-based Resume** — 중단된 토론을 `--resume <session_id>`로 이어받기.
 - **Claude Code 감지** — `CLAUDECODE=1` 환경에서도 기본적으로 Claude CLI를 별도 `claude -p` 프로세스로 참여시킴. 이전처럼 제외하려면 `AIB_COUNCIL_DISABLE_CLAUDE_IN_CLAUDECODE=1`.
 - **Usage provenance** — Claude terminal JSON / Codex terminal JSONL의 해당 호출 structured usage만 기록하며, 없거나 스키마가 맞지 않으면 unavailable입니다. 다른 Codex 세션의 rollout을 읽거나 사용량을 빌리지 않습니다.
@@ -364,7 +364,7 @@ Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/
   "mode": "debate",
   "config": { "rounds": 2, "consensus_threshold": 85, "agents": {...} },
   "rounds_data": [{"round": 1, "agents": {"claude": {"duration_s": 28, "tokens": {...}}}}],
-  "consensus_history": [{"round": 1, "score": 72, "reason": "..."}],
+  "consensus_history": [{"round": 2, "score": 72, "reason": "..."}],
   "final_synthesis": "..."
 }
 ```

@@ -59,6 +59,7 @@ aib council -m pipeline -o sessions/<세션ID>.council-<주제>.md "ClickHouse �
 - Claude·Codex CLI가 설치·로그인되어 있어야 한다.
 - 참가자 기본 타임아웃 300초(큰 주제는 `--timeout`으로 늘린다).
 - 여러 라운드는 토큰 비용이 크다 — 사소한 결정에는 쓰지 않는다.
+- 기본 2라운드는 합의해도 줄지 않는다. 합의도 85 이상이면 남은 라운드를 건너뛰는 조기 종료는 `-r 3` 이상에서만 한다(`pipeline` 제외).
 
 ## Why This Skill Exists in ai-barracks
 
