@@ -61,13 +61,16 @@ $(printf '%s' "$1" | jq -Rs . | sed 's/</\\u003c/g')
 EOF
 }
 
-# _verify_run <claude|codex> <prompt> <model> <timeout>: the model's text on stdout.
+# _verify_run <claude|codex> <prompt> <model> <effort> <timeout>: the model's text on stdout.
 _verify_run() {
-    local by="$1" prompt="$2" model="$3" tout="$4" bin scratch raw rc=0 margs=()
+    local by="$1" prompt="$2" model="$3" effort="$4" tout="$5" bin scratch raw rc=0 margs=()
     bin="$(_aib_find_client "$by")" || { log_err "verify: $(client_name "$by") is not installed (aib install $by)"; return 3; }
     scratch="$(mktemp -d)" || return 3
     raw="$scratch/raw.json"
     [ -z "$model" ] || margs=(--model "$model")
+    if [ -n "$effort" ]; then
+        if [ "$by" = claude ]; then margs+=(--effort "$effort"); else margs+=(-c "model_reasoning_effort=\"${effort}\""); fi
+    fi
     # Outside the barrack (its hooks would open a session), no tools, no MCP, no hooks.
     if [ "$by" = claude ]; then
         ( cd "$scratch" && exec perl -e 'alarm shift; exec @ARGV' "$tout" "$bin" -p "$prompt" ${margs[@]+"${margs[@]}"} \
@@ -99,13 +102,27 @@ _verify_parse() {
             | {verdict, summary: (.summary[0:600]), gaps: [(.gaps // [])[] | tostring | .[0:300]][0:10]}' <<<"$obj" 2>/dev/null
 }
 
+# _verify_choice <claude|codex> <MODEL|EFFORT> <asked>: the option, else what council is told to use
+# (AIB_COUNCIL_<CLIENT>_*). The client reads no user config here, so its saved model does not
+# count. Empty, or council's word runtime-default: the CLI's own default. Answers in
+# _VERIFY_CHOICE: "$(…)" would strip a trailing newline before the value is checked.
+_verify_choice() {
+    local v="$3" name="AIB_COUNCIL_CLAUDE_$2"
+    [ "$1" = claude ] || name="AIB_COUNCIL_CODEX_$2"
+    [ -n "$v" ] || v="${!name:-}"
+    [ "$v" != runtime-default ] || v=""
+    _VERIFY_CHOICE="$v"
+}
+
 cmd_verify() {
-    local sid="" by="" model="" json=false tout="${AIB_VERIFY_TIMEOUT:-300}" file client done check status text verdict rec tmp run
+    local sid="" by="" model="" effort="" json=false tout="${AIB_VERIFY_TIMEOUT:-300}" file client done check status text verdict rec tmp run
     while [ $# -gt 0 ]; do
         case "$1" in
-            -h|--help) echo "Usage: aib verify <session-id> [--by claude|codex] [--model M] [--json]  The other client checks the record against Done"; return 0 ;;
+            -h|--help) echo "Usage: aib verify <session-id> [--by claude|codex] [--model M] [--effort E] [--json]  The other client checks the record against Done"
+                       echo "  Model and effort default to AIB_COUNCIL_CLAUDE_MODEL/_EFFORT and AIB_COUNCIL_CODEX_MODEL/_EFFORT, as for aib council"; return 0 ;;
             --by)    case "${2:-}" in claude|codex) by="$2" ;; *) log_err "--by needs claude or codex"; return 1 ;; esac; shift ;;
             --model) [ -n "${2:-}" ] || { log_err "--model needs a value"; return 1; }; model="$2"; shift ;;
+            --effort) [ -n "${2:-}" ] || { log_err "--effort needs a value"; return 1; }; effort="$2"; shift ;;
             --json)  json=true ;;
             -*)      log_err "Unknown option: $1"; return 1 ;;
             *)       [ -z "$sid" ] || { log_err "one session at a time"; return 1; }; sid="$1" ;;
@@ -125,15 +142,18 @@ cmd_verify() {
     [ "$status" != active ] || log_warn "$sid is still active — checking the record so far"
     client="$(_aib_header_field "$file" Client 2>/dev/null)" || client=""
     if [ -z "$by" ]; then case "$client" in *[Cc]odex*) by=claude ;; *) by=codex ;; esac; fi
+    _verify_choice "$by" MODEL "$model"; model="$_VERIFY_CHOICE"
+    _verify_choice "$by" EFFORT "$effort"; effort="$_VERIFY_CHOICE"
+    [[ "$effort" =~ ^[a-z]*$ ]] || { log_err "verify: effort must be one word such as high: $effort"; return 1; }
     run="$(_verify_run_read "$sid")"   # before the client starts: it takes minutes
-    text="$(_verify_run "$by" "$(_verify_prompt "$(_verify_record "$file" "$run")")" "$model" "$tout")" || return 3
+    text="$(_verify_run "$by" "$(_verify_prompt "$(_verify_record "$file" "$run")")" "$model" "$effort" "$tout")" || return 3
     verdict="$(_verify_parse "$text")" || { log_err "verify: the answer was not a verdict: $(printf '%s' "$text" | head -c 200)"; return 3; }
     mkdir -p "$_AIB_VERIFY_DIR" || return 1
     rec="$_AIB_VERIFY_DIR/${sid}.json"
     tmp="$(mktemp "$_AIB_VERIFY_DIR/.${sid}.XXXXXX")" || return 1
-    jq -n --argjson v "$verdict" --arg sid "$sid" --arg by "$by" --arg model "${model:-default}" \
+    jq -n --argjson v "$verdict" --arg sid "$sid" --arg by "$by" --arg model "${model:-default}" --arg effort "${effort:-default}" \
         --arg at "$(date '+%Y-%m-%dT%H:%M')" --arg done "$done" --arg check "$check" --arg status "$status" --argjson run "$(jq -c 'if . == null then null else {at, command, result, exit, seconds} end' <<<"$run")" \
-        '{schema: 1, session_id: $sid, by: $by, model: $model, at: $at, status: $status, done: $done, check: $check, run: $run} + $v' \
+        '{schema: 1, session_id: $sid, by: $by, model: $model, effort: $effort, at: $at, status: $status, done: $done, check: $check, run: $run} + $v' \
         > "$tmp" && mv "$tmp" "$rec" || { rm -f "$tmp"; return 1; }
     if $json; then jq -c . "$rec"; return 0; fi
     jq -r --arg name "$(client_name "$by")" '"교차 확인 (\($name)): \(.verdict) — \(.summary)", (.gaps[] | "  빈 곳: \(.)")' "$rec"

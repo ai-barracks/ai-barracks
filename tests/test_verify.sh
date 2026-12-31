@@ -10,6 +10,7 @@ fail() { echo "FAIL: $1"; exit 1; }
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home" AIB_CODEX_HOOKS=0 AIB_NO_UPDATE_CHECK=1 AIB_CLAUDE_SETTINGS="$TMP/home/claude-settings.json" \
        AIB_LIVE_PID=$$ AIB_LIVE_LSTART="test" CODEX_HOME="$TMP/codex-home" AIB_CLIENT_DIRS="$TMP/bin"
+unset AIB_COUNCIL_CLAUDE_MODEL AIB_COUNCIL_CLAUDE_EFFORT AIB_COUNCIL_CODEX_MODEL AIB_COUNCIL_CODEX_EFFORT   # a developer's own settings
 mkdir -p "$HOME" "$TMP/bin"
 "$AIB" init "$TMP/b" </dev/null >/dev/null 2>&1 || fail "init"
 cd "$TMP/b" || fail cd
@@ -92,6 +93,29 @@ grep -qx -- '--tools' "$TMP/claude.args" && grep -qx -- '{"disableAllHooks":true
 "$AIB" verify codex-native-1234 --by codex --model gpt-x --json >/dev/null || fail "C: --by codex"
 grep -qx -- 'gpt-x' "$TMP/codex.args" || fail "C: --model should reach codex"
 [ "$(jq -r '.by + " " + .model' sessions/.checks/codex-native-1234.json)" = "codex gpt-x" ] || fail "C: record by/model"
+
+# I) the model and effort set for council are used here too: verify reads no user config either,
+#    so without them it ran on each CLI's own default. Only the checker's own pair counts.
+has() { grep -A1 -x -- "$2" "$TMP/$1.args" | grep -qx -- "$3"; }   # <client> <flag> <value>
+"$AIB" verify codex-native-1234 --json >/dev/null || fail "I: nothing set"
+grep -qxE -- '--model|--effort' "$TMP/claude.args" && fail "I: nothing set, so no model or effort flag"
+jq -e '.model == "default" and .effort == "default"' sessions/.checks/codex-native-1234.json >/dev/null || fail "I: record with nothing set"
+export AIB_COUNCIL_CLAUDE_MODEL=env-claude AIB_COUNCIL_CLAUDE_EFFORT=high AIB_COUNCIL_CODEX_MODEL=env-codex AIB_COUNCIL_CODEX_EFFORT=low
+"$AIB" verify codex-native-1234 --json >/dev/null || fail "I: claude from the environment"
+has claude --model env-claude && has claude --effort high || fail "I: claude should get council's model and effort"
+jq -e '.model == "env-claude" and .effort == "high"' sessions/.checks/codex-native-1234.json >/dev/null || fail "I: record: $(jq -c '[.model,.effort]' sessions/.checks/codex-native-1234.json)"
+"$AIB" verify codex-native-1234 --by codex --json >/dev/null || fail "I: codex from the environment"
+has codex --model env-codex && has codex -c 'model_reasoning_effort="low"' || fail "I: codex should get its own pair: $(tr '\n' ' ' < "$TMP/codex.args" | cut -c1-300)"
+"$AIB" verify codex-native-1234 --model m2 --effort max --json >/dev/null || fail "I: options"
+has claude --model m2 && has claude --effort max || fail "I: options win over the environment"
+"$AIB" verify codex-native-1234 --model runtime-default --effort runtime-default --json >/dev/null || fail "I: runtime-default"
+grep -qxE -- '--model|--effort' "$TMP/claude.args" && fail "I: runtime-default leaves the choice to the CLI, as in council"
+rm -f "$TMP/codex.args"
+"$AIB" verify codex-native-1234 --by codex --effort 'high" x="y' >/dev/null 2>&1 && fail "I: an effort that is no single word must be refused"
+AIB_COUNCIL_CODEX_EFFORT='high" x="y' "$AIB" verify codex-native-1234 --by codex >/dev/null 2>&1 && fail "I: …from the environment too"
+AIB_COUNCIL_CODEX_EFFORT=high "$AIB" verify codex-native-1234 --by codex --effort $'\n' >/dev/null 2>&1 && fail "I: a newline alone is no effort (and must not drop the one that is set)"
+[ ! -f "$TMP/codex.args" ] || fail "I: no client should run with a refused effort"
+unset AIB_COUNCIL_CLAUDE_MODEL AIB_COUNCIL_CLAUDE_EFFORT AIB_COUNCIL_CODEX_MODEL AIB_COUNCIL_CODEX_EFFORT
 
 # D) a malformed answer or a failed client records nothing and exits non-zero
 rm -f sessions/.checks/claude-20261216-090000-aaaa.json

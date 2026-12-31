@@ -334,7 +334,7 @@ AIB_COUNCIL_CODEX_MODEL='your-available-model-id' AIB_COUNCIL_CODEX_EFFORT=mediu
 aib council "검토 주제"
 ```
 
-Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/MCP tools와 hooks를 비활성화하고, Codex는 read-only sandbox 및 user-config/통합 기능 격리를 사용합니다. 기존 Council의 권한 우회는 기본값에서 제거했습니다. 미지원 CLI flag는 실패하며 자동으로 우회하지 않습니다. Codex의 user config를 제외하므로 저장한 model/effort 대신 runtime 기본값 또는 위 override를 사용합니다. 최신 설치·계정과 실제 호출 E2E는 별도 검증이 필요합니다.
+Council은 전달된 텍스트를 분석하는 경로입니다. Claude built-in/MCP tools와 hooks를 비활성화하고, Codex는 read-only sandbox 및 user-config/통합 기능 격리를 사용합니다. 기존 Council의 권한 우회는 기본값에서 제거했습니다. 미지원 CLI flag는 실패하며 자동으로 우회하지 않습니다. 두 CLI 모두 user config를 읽지 않으므로 저장한 model/effort 대신 runtime 기본값 또는 위 override를 사용합니다. 늘 같은 모델로 돌리려면 위 네 변수를 `~/.zshenv`에 `export`로 적어 두세요. `aib verify`도 같은 변수를 읽습니다(v1.23). 최신 설치·계정과 실제 호출 E2E는 별도 검증이 필요합니다.
 
 ### 3가지 토론 모드
 
@@ -483,6 +483,7 @@ aib recall stats                 # 준 기록 중 그 세션에서 인용된 비
 ```bash
 aib verify claude-20261216-162856-e88189fa   # Claude 세션은 Codex가, Codex 세션은 Claude가 기록을 읽고 판정
 aib verify <id> --by claude --json            # 확인할 쪽 지정, 결과 JSON 한 줄
+aib verify <id> --model M --effort high       # 모델·effort 지정(v1.23). 없으면 council과 같은 환경변수
 aib doctor                                    # … Codex model: gpt-x is not in this account's model list (…/config.toml)
 aib rules check "커밋 메시지는 짧게 쓴다"       # warn: 적용 조건이 안 보입니다 — "…할 때"·"…에서"처럼 …
 ```

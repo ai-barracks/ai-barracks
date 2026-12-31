@@ -11,6 +11,8 @@ for name in claude codex gemini security; do
 done
 export HOME="$TMP/home" PATH="$TMP/stubs:$PATH"
 unset AIB_REGISTRY
+# A developer's own model choice for council and verify is not the default the tests check.
+unset AIB_COUNCIL_CLAUDE_MODEL AIB_COUNCIL_CLAUDE_EFFORT AIB_COUNCIL_CODEX_MODEL AIB_COUNCIL_CODEX_EFFORT
 export AIB_CLAUDE_SETTINGS="$TMP/home/claude-settings.json"
 # No test reaches GitHub: aib update/doctor see "offline". The daily update
 # notice stays off (test_aib_update_notice.sh turns it on for itself).
